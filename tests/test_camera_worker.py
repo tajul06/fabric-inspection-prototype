@@ -144,3 +144,87 @@ def test_get_camera_worker_returns_camera_worker_instance(app):
     w2 = get_camera_worker()
     assert isinstance(w1, CameraWorker)
     assert w1 is w2
+
+
+def test_camera_worker_concurrent_start_and_stop_do_not_leak_captures():
+    import threading
+    import time
+
+    captures = []
+    first_entered = threading.Event()
+    allow_first_finish = threading.Event()
+    active_opens = 0
+    max_concurrent_opens = 0
+    counter_lock = threading.Lock()
+
+    def factory(src):
+        nonlocal active_opens, max_concurrent_opens
+        with counter_lock:
+            active_opens += 1
+            max_concurrent_opens = max(max_concurrent_opens, active_opens)
+        try:
+            if src == 0:
+                first_entered.set()
+                assert allow_first_finish.wait(timeout=2.0)
+            cap = FakeCapture(opened=True)
+            captures.append(cap)
+            return cap
+        finally:
+            with counter_lock:
+                active_opens -= 1
+
+    worker = CameraWorker(capture_factory=factory)
+    results = []
+
+    t1 = threading.Thread(target=lambda: results.append(worker.start(0)))
+    t1.start()
+    assert first_entered.wait(timeout=2.0)
+
+    t2 = threading.Thread(target=lambda: results.append(worker.start(1)))
+    t2.start()
+
+    # Give t2 a moment to contend on start() while t1 is still opening capture 0.
+    time.sleep(0.02)
+    allow_first_finish.set()
+    t1.join(timeout=3.0)
+    t2.join(timeout=3.0)
+    worker.stop()
+
+    assert results == [True, True]
+    assert max_concurrent_opens == 1
+    assert len(captures) == 2
+    assert all(cap.released for cap in captures)
+    assert worker.is_running() is False
+
+
+def test_get_camera_worker_is_thread_safe_in_app_context(app, monkeypatch):
+    import threading
+    import time
+
+    created = []
+
+    class SlowCameraWorker(CameraWorker):
+        def __init__(self, *args, **kwargs):
+            time.sleep(0.05)
+            super().__init__(*args, **kwargs)
+            created.append(self)
+
+    monkeypatch.setattr("app.camera.CameraWorker", SlowCameraWorker)
+
+    barrier = threading.Barrier(2)
+    results = []
+
+    def resolve():
+        with app.app_context():
+            barrier.wait(timeout=2.0)
+            results.append(get_camera_worker())
+
+    threads = [threading.Thread(target=resolve) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=3.0)
+
+    assert len(created) == 1
+    assert len(results) == 2
+    assert results[0] is results[1]
