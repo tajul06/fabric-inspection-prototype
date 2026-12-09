@@ -107,6 +107,15 @@
     }
   }
 
+  function scheduleAutoStrideTimer(strideMs) {
+    stopAutoStrideTimer();
+    state.autoStrideTimer = setInterval(() => {
+      if (!state.autoStridePaused && !state.inFlight) {
+        runInspectionOnce();
+      }
+    }, strideMs);
+  }
+
   function startAutoStride() {
     const strideMs = computeStrideMs();
     if (strideMs === null) {
@@ -118,17 +127,24 @@
       updatePrimaryButtonLabel();
       return false;
     }
-    stopAutoStrideTimer();
     state.autoStrideActive = true;
     state.autoStridePaused = false;
-    state.autoStrideTimer = setInterval(() => {
-      if (!state.autoStridePaused && !state.inFlight) {
-        runInspectionOnce();
-      }
-    }, strideMs);
+    scheduleAutoStrideTimer(strideMs);
     updatePrimaryButtonLabel();
     HMI.showToast(`Auto-Stride started (${strideMs} ms). Press SPACE to pause/resume.`, "info");
     return true;
+  }
+
+  function handleStrideParamChange() {
+    const strideMs = computeStrideMs();
+    if (!state.autoStrideActive) return;
+    if (strideMs === null) {
+      stopAutoStride();
+      $("select-inspection-mode").value = "manual";
+      HMI.showToast("Auto-Stride stopped: FOV Height and Roll Speed must be > 0.", "error");
+      return;
+    }
+    scheduleAutoStrideTimer(strideMs);
   }
 
   function stopAutoStride() {
@@ -368,6 +384,10 @@
       renderInspectionResult(data);
     } catch (err) {
       setPipelineState("idle");
+      if (state.autoStrideActive) {
+        stopAutoStride();
+        $("select-inspection-mode").value = "manual";
+      }
       HMI.showToast(err.message || "Inspection error", "error");
     } finally {
       state.inFlight = false;
@@ -561,14 +581,18 @@
       $("input-droidcam-url").classList.toggle("hidden", val !== "droidcam");
       $("btn-choose-file").classList.toggle("hidden", val !== "upload");
       $("btn-camera-toggle").classList.toggle("hidden", val === "upload");
-      if (val === "upload") {
+      if (state.cameraMode === "server" || state.cameraMode === "webcam") {
         stopCamera();
+      }
+      if (val === "upload") {
         state.cameraMode = "upload";
         $("cam-mode-indicator").textContent = "MODE: MANUAL UPLOAD";
         $("status-cam").textContent = "UPLOAD";
       } else {
         state.cameraMode = "idle";
         showLiveFeedElement("idle");
+        $("cam-mode-indicator").textContent =
+          val === "droidcam" ? "MODE: DROIDCAM MJPEG" : "MODE: SERVER MJPEG";
       }
     });
 
@@ -590,8 +614,8 @@
     });
 
     // Auto-Stride controls
-    $("input-fov-cm").addEventListener("input", computeStrideMs);
-    $("input-speed-cms").addEventListener("input", computeStrideMs);
+    $("input-fov-cm").addEventListener("input", handleStrideParamChange);
+    $("input-speed-cms").addEventListener("input", handleStrideParamChange);
     $("select-inspection-mode").addEventListener("change", (e) => {
       if (e.target.value === "autostride") startAutoStride();
       else stopAutoStride();

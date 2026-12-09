@@ -37,3 +37,5 @@ def test_hmi_static_assets_have_zero_external_cdn_and_guard_autostride(client):
     assert "/api/camera/start" in js
     assert "/api/inspect_latest" in js
     assert "/api/support/add" in js
+    assert "handleStrideParamChange" in js
+    assert "scheduleAutoStrideTimer" in js
