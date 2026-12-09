@@ -107,7 +107,7 @@ function inspectionPage(config) {
         },
 
         captureMainImage() {
-            this.captureToInput("main", true);
+            this.captureToInput("main", false);
         },
 
         captureSupportImage() {

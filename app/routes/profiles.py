@@ -53,6 +53,7 @@ def profiles_home():
 def dashboard():
     total_inspections = db.session.query(func.count(InspectionRecord.id)).scalar() or 0
     avg_anomaly_score = db.session.query(func.avg(InspectionRecord.anomaly_score)).scalar() or 0
+    profiles_count = db.session.query(func.count(FabricProfile.id)).scalar() or 0
 
     decision_counts = (
         db.session.query(
@@ -78,6 +79,7 @@ def dashboard():
         "dashboard.html",
         total_inspections=total_inspections,
         avg_anomaly_score=float(avg_anomaly_score),
+        profiles_count=profiles_count,
         decision_counts=decision_counts,
         fabric_counts=fabric_counts,
         recent=recent,

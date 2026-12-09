@@ -73,6 +73,14 @@ body {
     background: rgba(217, 119, 6, 0.34);
 }
 
+.primary-btn:disabled,
+.secondary-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+}
+
 input[type="range"] {
     accent-color: var(--primary);
 }

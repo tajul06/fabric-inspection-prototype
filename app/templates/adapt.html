@@ -81,7 +81,7 @@
 {% if result %}
 <section class="glass-panel rounded-2xl p-5 mb-6">
     <h3 class="text-lg font-semibold mb-3">Latest Adaptation Result</h3>
-        <div class="grid md:grid-cols-3 gap-3 text-sm">
+        <dl class="grid md:grid-cols-3 gap-3 text-sm">
             <div class="flex justify-between"><dt>Fabric Type</dt><dd class="font-semibold uppercase">{{ result['fabric_type'] }}</dd></div>
             <div class="flex justify-between"><dt>Pattern Type</dt><dd class="font-semibold uppercase">{{ result.get('pattern_type', 'plain') }}</dd></div>
             <div class="flex justify-between"><dt>Anomaly Route</dt><dd class="font-mono text-xs">{{ result.get('anomaly_route', 'n/a') }}</dd></div>
@@ -91,7 +91,7 @@
             <div class="flex justify-between"><dt>Support Added</dt><dd>{{ result.get('support_set_added', 0) }}</dd></div>
             <div class="flex justify-between"><dt>Support Class</dt><dd>{{ result.get('support_class', 'n/a') }}</dd></div>
             <div class="flex justify-between"><dt>Support Fabric</dt><dd>{{ result.get('support_fabric', 'n/a') }}</dd></div>
-        </div>
+        </dl>
 </section>
 {% endif %}
 
