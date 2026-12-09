@@ -3,9 +3,17 @@ setlocal
 
 if not exist .venv (
     uv venv --python 3.12 .venv
+    if errorlevel 1 exit /b %errorlevel%
 )
 
 uv pip install --python .venv\Scripts\python.exe -r requirements_cuda.txt
-.venv\Scripts\pyinstaller.exe --clean --noconfirm main.spec
+if errorlevel 1 exit /b %errorlevel%
 
-echo CUDA build complete. Output in dist\
+.venv\Scripts\pyinstaller.exe --clean --noconfirm main.spec
+if errorlevel 1 exit /b %errorlevel%
+
+if not exist dist\models\onnx mkdir dist\models\onnx
+if not exist dist\models\cache mkdir dist\models\cache
+if not exist dist\models\support mkdir dist\models\support
+
+echo CUDA build complete. Output in dist\main.exe (keep models\ external alongside main.exe)
