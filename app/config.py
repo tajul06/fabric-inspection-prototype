@@ -13,6 +13,12 @@ class Config:
     UPLOAD_FOLDER = BASE_DIR / "uploads"
     PROCESSED_FOLDER = BASE_DIR / "processed"
     MODEL_DIR = BASE_DIR / "models"
+    ONNX_DIR = MODEL_DIR / "onnx"
+    SUPPORT_DIR = MODEL_DIR / "support"
+    CACHE_DIR = MODEL_DIR / "cache"
+
+    ADMIN_PIN = os.getenv("ADMIN_PIN", "1234")
+    PREWARM_MODELS = os.getenv("PREWARM_MODELS", "1") == "1"
 
     ALLOWED_EXTENSIONS = {
         "png",
