@@ -1,6 +1,7 @@
 import threading
 from typing import Any
 import numpy as np
+from app.interfaces import InspectionOutput
 from app.ml_models import MLModelManager
 
 
@@ -21,7 +22,7 @@ class MLModelManagerAdapter:
         winclip_support: list[np.ndarray] | None = None,
         winclip_shots: int | None = None,
         roll_id: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> InspectionOutput:
         """Orchestrate inspection pipeline using extracted classifiers and detectors."""
         normalized_mode = (pattern_mode or "auto").strip().lower()
         if normalized_mode not in {"auto", "unknown"}:
@@ -147,20 +148,20 @@ class MLModelManagerAdapter:
                     else f"{route_key}:{fabric_type}_proto_full"
                 )
 
-        return {
-            "fabric_type": fabric_type,
-            "fabric_confidence": fabric_conf,
-            "pattern_type": pattern_type,
-            "pattern_confidence": float(np.clip(pattern_conf, 0.0, 1.0)),
-            "anomaly_route": route_key,
-            "anomaly_score": float(np.clip(anomaly_score, 0.0, 1.0)),
-            "anomaly_map": anomaly_map.astype(np.float32),
-            "heatmap": heatmap,
-            "anomaly_class": anomaly_class,
-            "anomaly_confidence": float(np.clip(anomaly_conf, 0.0, 1.0)),
-            "top_predictions": top_predictions,
-            "proto_crop_bgr": proto_crop_bgr,
-        }
+        return InspectionOutput(
+            fabric_type=fabric_type,
+            fabric_confidence=fabric_conf,
+            pattern_type=pattern_type,
+            pattern_confidence=float(np.clip(pattern_conf, 0.0, 1.0)),
+            anomaly_route=route_key,
+            anomaly_score=float(np.clip(anomaly_score, 0.0, 1.0)),
+            anomaly_map=anomaly_map.astype(np.float32),
+            heatmap=heatmap,
+            anomaly_class=anomaly_class,
+            anomaly_confidence=float(np.clip(anomaly_conf, 0.0, 1.0)),
+            top_predictions=top_predictions,
+            proto_crop_bgr=proto_crop_bgr,
+        )
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._manager, name)

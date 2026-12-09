@@ -1,3 +1,4 @@
+from dataclasses import asdict, is_dataclass
 from pathlib import Path
 import threading
 import uuid
@@ -187,7 +188,8 @@ def adapt_home():
                         sample_paths.append(sample_path)
                         normal_samples_bgr.append(apply_clahe_only(read_bgr_image(sample_path)))
 
-                    result = manager.inspect(original, preprocessed, normal_samples=normal_samples_bgr, pattern_mode="unknown")
+                    raw_result = manager.inspect(original, preprocessed, normal_samples=normal_samples_bgr, pattern_mode="unknown")
+                    result = asdict(raw_result) if is_dataclass(raw_result) else dict(raw_result)
                     result["fewshot_samples_used"] = min(5, len(normal_samples_bgr))
                     result["support_set_added"] = support_set_added
                     result["support_class"] = support_class if support_set_added > 0 else None
@@ -249,7 +251,8 @@ def adapt_home():
                         sample_paths.append(sample_path)
                         normal_samples_bgr.append(apply_clahe_only(read_bgr_image(sample_path)))
 
-                    result = manager.inspect(original, preprocessed, normal_samples=normal_samples_bgr, pattern_mode="unknown")
+                    raw_result = manager.inspect(original, preprocessed, normal_samples=normal_samples_bgr, pattern_mode="unknown")
+                    result = asdict(raw_result) if is_dataclass(raw_result) else dict(raw_result)
                     result["fewshot_samples_used"] = min(5, len(normal_samples_bgr))
 
                     run = AdaptationRun(
