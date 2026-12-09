@@ -1,0 +1,7 @@
+F:\Fabric Inspect\fabric-inspection-prototype\wiki\Few-Shot-Learning.md
+F:\Fabric Inspect\fabric-inspection-prototype\wiki\Home.md
+F:\Fabric Inspect\fabric-inspection-prototype\wiki\Installation-Guide.md
+F:\Fabric Inspect\fabric-inspection-prototype\wiki\Model-Architecture.md
+F:\Fabric Inspect\fabric-inspection-prototype\wiki\Quick-Start.md
+F:\Fabric Inspect\fabric-inspection-prototype\wiki\Troubleshooting.md
+F:\Fabric Inspect\fabric-inspection-prototype\wiki\Web-Interface.md

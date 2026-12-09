@@ -1129,6 +1129,18 @@ class MLModelManager:
         winclip_support: list[np.ndarray] | None = None,
         winclip_shots: int | None = None,
     ) -> dict[str, Any]:
+        import time
+        inspect_start = time.perf_counter()
+
+        LOGGER.info(
+            "inspection_pipeline_start",
+            extra={
+                "image_shape": preprocessed_bgr.shape,
+                "pattern_mode": pattern_mode,
+                "fabric_override": fabric_override,
+            }
+        )
+
         normalized_mode = (pattern_mode or "auto").strip().lower()
         if normalized_mode not in {"auto", "unknown"}:
             normalized_mode = "auto"
@@ -1137,8 +1149,19 @@ class MLModelManager:
         if normalized_override:
             fabric_type = normalized_override
             fabric_conf = 1.0
+            LOGGER.info("fabric_classification_override", extra={"fabric_type": fabric_type})
         else:
+            fabric_start = time.perf_counter()
             fabric_type, fabric_conf = self.classify_fabric(preprocessed_bgr)
+            fabric_duration_ms = (time.perf_counter() - fabric_start) * 1000
+            LOGGER.info(
+                "fabric_classification_complete",
+                extra={
+                    "fabric_type": fabric_type,
+                    "confidence": fabric_conf,
+                    "duration_ms": fabric_duration_ms
+                }
+            )
 
         support_images = winclip_support or normal_samples or []
         support_shots = self._normalize_winclip_shots(winclip_shots)
@@ -1148,25 +1171,65 @@ class MLModelManager:
                 raise ValueError(f"WinCLIP requires {support_shots} support images.")
             pattern_type = "unknown"
             pattern_conf = 0.0
+
+            winclip_start = time.perf_counter()
             anomaly_score, anomaly_map, heatmap = self.detect_winclip(
                 preprocessed_bgr,
                 fabric_type,
                 support_images,
                 support_shots,
             )
+            winclip_duration_ms = (time.perf_counter() - winclip_start) * 1000
             route_key = f"winclip_{fabric_type}_k{support_shots}"
+
+            LOGGER.info(
+                "winclip_detection_complete",
+                extra={
+                    "fabric_type": fabric_type,
+                    "support_shots": support_shots,
+                    "anomaly_score": anomaly_score,
+                    "duration_ms": winclip_duration_ms
+                }
+            )
         else:
+            pattern_start = time.perf_counter()
             pattern_type, pattern_conf = self.classify_pattern(preprocessed_bgr, fabric_type)
+            pattern_duration_ms = (time.perf_counter() - pattern_start) * 1000
+
+            LOGGER.info(
+                "pattern_classification_complete",
+                extra={
+                    "pattern_type": pattern_type,
+                    "confidence": pattern_conf,
+                    "duration_ms": pattern_duration_ms
+                }
+            )
+
+            anomaly_start = time.perf_counter()
             anomaly_score, anomaly_map, heatmap, route_key = self.detect_pattern_anomaly(
                 preprocessed_bgr,
                 fabric_type,
                 pattern_type,
             )
+            anomaly_duration_ms = (time.perf_counter() - anomaly_start) * 1000
+
+            LOGGER.info(
+                "anomaly_detection_complete",
+                extra={
+                    "route": route_key,
+                    "anomaly_score": anomaly_score,
+                    "duration_ms": anomaly_duration_ms
+                }
+            )
+
         anomaly_class, anomaly_conf = self.classify_anomaly(anomaly_map, fabric_type)
 
         if fabric_type == "knitted" and self.knitted_proto_classifier is not None:
+            proto_start = time.perf_counter()
             proto_query_bgr, used_crop = self._extract_proto_query_crop(preprocessed_bgr, anomaly_map)
             proto_prediction = self.knitted_proto_classifier.predict(proto_query_bgr)
+            proto_duration_ms = (time.perf_counter() - proto_start) * 1000
+
             if proto_prediction is not None:
                 anomaly_class, anomaly_conf = proto_prediction
                 route_key = (
@@ -1174,10 +1237,23 @@ class MLModelManager:
                     if used_crop
                     else f"{route_key}:knitted_proto_full"
                 )
+                LOGGER.info(
+                    "prototypical_classification_complete",
+                    extra={
+                        "fabric_type": "knitted",
+                        "anomaly_class": anomaly_class,
+                        "confidence": anomaly_conf,
+                        "used_crop": used_crop,
+                        "duration_ms": proto_duration_ms
+                    }
+                )
 
         if fabric_type == "woven" and self.woven_proto_classifier is not None:
+            proto_start = time.perf_counter()
             proto_query_bgr, used_crop = self._extract_proto_query_crop(preprocessed_bgr, anomaly_map)
             proto_prediction = self.woven_proto_classifier.predict(proto_query_bgr)
+            proto_duration_ms = (time.perf_counter() - proto_start) * 1000
+
             if proto_prediction is not None:
                 anomaly_class, anomaly_conf = proto_prediction
                 route_key = (
@@ -1185,6 +1261,29 @@ class MLModelManager:
                     if used_crop
                     else f"{route_key}:woven_proto_full"
                 )
+                LOGGER.info(
+                    "prototypical_classification_complete",
+                    extra={
+                        "fabric_type": "woven",
+                        "anomaly_class": anomaly_class,
+                        "confidence": anomaly_conf,
+                        "used_crop": used_crop,
+                        "duration_ms": proto_duration_ms
+                    }
+                )
+
+        inspect_duration_ms = (time.perf_counter() - inspect_start) * 1000
+        LOGGER.info(
+            "inspection_pipeline_complete",
+            extra={
+                "fabric_type": fabric_type,
+                "pattern_type": pattern_type,
+                "anomaly_route": route_key,
+                "anomaly_score": float(np.clip(anomaly_score, 0.0, 1.0)),
+                "anomaly_class": anomaly_class,
+                "total_duration_ms": inspect_duration_ms
+            }
+        )
 
         return {
             "fabric_type": fabric_type,
