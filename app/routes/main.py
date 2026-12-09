@@ -5,6 +5,7 @@ import uuid
 import numpy as np
 from flask import (
     Blueprint,
+    Response,
     current_app,
     flash,
     jsonify,
@@ -16,6 +17,7 @@ from flask import (
 from werkzeug.utils import secure_filename
 
 from ..adapters import MLModelManagerAdapter
+from ..camera import get_camera_worker
 from ..ml_models import MLModelManager
 from ..models import InspectionRecord, db
 from ..utils import (
@@ -334,3 +336,56 @@ def pipeline_preview_api():
             upload_path.unlink(missing_ok=True)
         except Exception:
             current_app.logger.debug("Could not clean temporary preview upload: %s", upload_path)
+
+
+@main_bp.route("/api/camera/start", methods=["POST"])
+def camera_start_api():
+    payload = request.get_json(silent=True) or {}
+    source = payload.get("source", 0)
+    if source is None:
+        source = 0
+    elif isinstance(source, str) and source.strip().isdigit():
+        source = int(source.strip())
+    elif isinstance(source, bool) or not isinstance(source, (int, str)):
+        return jsonify({"available": False, "error": "Invalid camera source."}), 503
+
+    worker = get_camera_worker()
+    if not worker.start(source):
+        return (
+            jsonify(
+                {
+                    "available": False,
+                    "error": worker.last_error or "Camera is unavailable.",
+                }
+            ),
+            503,
+        )
+
+    return jsonify({"available": True}), 200
+
+
+@main_bp.route("/api/camera/stop", methods=["POST"])
+def camera_stop_api():
+    worker = get_camera_worker()
+    worker.stop()
+    return jsonify({"running": False}), 200
+
+
+@main_bp.route("/api/camera/stream", methods=["GET"])
+def camera_stream_api():
+    worker = get_camera_worker()
+    if not worker.is_running():
+        return (
+            jsonify(
+                {
+                    "available": False,
+                    "error": worker.last_error or "Camera stream unavailable.",
+                }
+            ),
+            503,
+        )
+
+    return Response(
+        worker.mjpeg_generator(),
+        mimetype="multipart/x-mixed-replace; boundary=frame",
+    )
