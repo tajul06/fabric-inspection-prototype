@@ -1,7 +1,9 @@
 import math
 from pathlib import Path
+from typing import Any, Mapping
 import uuid
 
+import cv2
 import numpy as np
 from flask import (
     Blueprint,
@@ -389,3 +391,256 @@ def camera_stream_api():
         worker.mjpeg_generator(),
         mimetype="multipart/x-mixed-replace; boundary=frame",
     )
+
+
+def _extract_async_metadata(source: Mapping[str, Any]) -> dict[str, Any]:
+    roll_id_raw = str(source.get("roll_id") or "").strip()
+    order_id_raw = str(source.get("order_id") or "").strip()
+    profile_raw = source.get("profile_id")
+    profile_id: int | None = None
+    if profile_raw is not None and str(profile_raw).strip() != "":
+        try:
+            profile_id = int(str(profile_raw).strip())
+        except (TypeError, ValueError) as exc:
+            raise ValueError("profile_id must be an integer.") from exc
+
+    pattern_mode = str(source.get("pattern_mode") or "auto").strip().lower()
+    if pattern_mode not in {"auto", "unknown"}:
+        pattern_mode = "auto"
+
+    measurement_mode = str(source.get("measurement_mode") or "auto_ratio").strip().lower()
+    if measurement_mode not in {"auto_ratio", "manual_area"}:
+        measurement_mode = "auto_ratio"
+
+    fabric_override = str(source.get("fabric_override") or "auto").strip().lower()
+    if fabric_override not in {"auto", "knitted", "woven"}:
+        fabric_override = "auto"
+
+    support_shots = 5
+    if pattern_mode == "unknown":
+        support_shots = parse_support_shots(
+            str(source.get("support_shots")) if source.get("support_shots") is not None else "5"
+        )
+
+    fabric_width_cm: float | None = None
+    fabric_height_cm: float | None = None
+    if measurement_mode == "manual_area":
+        w_raw = source.get("fabric_width_cm")
+        h_raw = source.get("fabric_height_cm")
+        fabric_width_cm = parse_positive_float(str(w_raw) if w_raw is not None else None)
+        fabric_height_cm = parse_positive_float(str(h_raw) if h_raw is not None else None)
+        if (fabric_width_cm is None) != (fabric_height_cm is None):
+            measurement_mode = "auto_ratio"
+            fabric_width_cm = None
+            fabric_height_cm = None
+
+    return {
+        "roll_id": roll_id_raw or None,
+        "order_id": order_id_raw or None,
+        "profile_id": profile_id,
+        "pattern_mode": pattern_mode,
+        "measurement_mode": measurement_mode,
+        "fabric_override": fabric_override,
+        "support_shots": support_shots,
+        "fabric_width_cm": fabric_width_cm,
+        "fabric_height_cm": fabric_height_cm,
+    }
+
+
+def _decode_uploaded_bgr(file_storage: Any) -> np.ndarray | None:
+    raw_bytes = file_storage.read()
+    if not raw_bytes:
+        return None
+    arr = np.frombuffer(raw_bytes, dtype=np.uint8)
+    return cv2.imdecode(arr, cv2.IMREAD_COLOR)
+
+
+@main_bp.route("/api/inspect", methods=["POST"])
+def api_inspect():
+    from app.routes.inspection_helpers import execute_inspection_array
+
+    upload = request.files.get("image")
+    if upload is None:
+        return jsonify({"error": "Please upload an image first."}), 400
+
+    raw_filename = (upload.filename or "").strip()
+    if raw_filename and "." in raw_filename:
+        if not allowed_file(raw_filename, current_app.config["ALLOWED_EXTENSIONS"]):
+            return jsonify({"error": "Unsupported file type."}), 400
+
+    original_bgr = _decode_uploaded_bgr(upload)
+    if original_bgr is None:
+        return jsonify({"error": "Unable to decode uploaded image."}), 400
+
+    source_filename = secure_filename(raw_filename) if raw_filename else "frame.jpg"
+    if not source_filename:
+        source_filename = "frame.jpg"
+
+    raw_meta: dict[str, Any] = dict(request.form)
+    if not raw_meta and request.is_json:
+        raw_meta = request.get_json(silent=True) or {}
+
+    try:
+        meta = _extract_async_metadata(raw_meta)
+        winclip_support: list[np.ndarray] = []
+        if meta["pattern_mode"] == "unknown":
+            for sup_file in request.files.getlist("support_images"):
+                if sup_file is None:
+                    continue
+                sup_bgr = _decode_uploaded_bgr(sup_file)
+                if sup_bgr is not None:
+                    winclip_support.append(apply_clahe_only(sup_bgr))
+
+        payload = execute_inspection_array(
+            original_bgr,
+            get_model_manager(),
+            source_filename=source_filename,
+            winclip_support=winclip_support or None,
+            **meta,
+        )
+        return jsonify(payload), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        current_app.logger.exception("Async /api/inspect failed: %s", exc)
+        return jsonify({"error": str(exc)}), 500
+
+
+@main_bp.route("/api/inspect_latest", methods=["POST"])
+def api_inspect_latest():
+    from app.routes.inspection_helpers import execute_inspection_array
+
+    worker = get_camera_worker()
+    frame = worker.get_latest_frame()
+    if frame is None:
+        return jsonify({"error": "No camera frame available."}), 503
+
+    raw_meta: dict[str, Any] = (
+        request.get_json(silent=True) or {}
+        if request.is_json
+        else dict(request.form)
+    )
+    try:
+        meta = _extract_async_metadata(raw_meta)
+        payload = execute_inspection_array(
+            frame,
+            get_model_manager(),
+            source_filename="camera_latest.jpg",
+            **meta,
+        )
+        return jsonify(payload), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        current_app.logger.exception("Async /api/inspect_latest failed: %s", exc)
+        return jsonify({"error": str(exc)}), 500
+
+
+@main_bp.route("/api/support/add", methods=["POST"])
+def api_support_add():
+    from app.routes.adapt import add_support_sample
+    from app.routes.inspection_helpers import get_cached_proto_crop
+
+    if request.is_json:
+        payload = request.get_json(silent=True) or {}
+    else:
+        payload = dict(request.form)
+
+    fabric_type = str(payload.get("fabric_type") or "").strip().lower()
+    defect_class = str(payload.get("defect_class") or "").strip().lower()
+    if fabric_type not in {"knitted", "woven", "knit", "weave", "knitten"}:
+        return jsonify({"error": "Valid fabric_type ('knitted' or 'woven') is required."}), 400
+    if not defect_class:
+        return jsonify({"error": "defect_class is required."}), 400
+
+    crop_bgr: np.ndarray | None = None
+    upload = request.files.get("crop") or request.files.get("image")
+    if upload is not None:
+        crop_bgr = _decode_uploaded_bgr(upload)
+        if crop_bgr is None:
+            return jsonify({"error": "Unable to decode support crop image."}), 400
+    else:
+        raw_result_id = str(payload.get("result_id") or "").strip()
+        if not raw_result_id:
+            return jsonify({"error": "Either crop image or result_id is required."}), 400
+        try:
+            rid = safe_result_id(raw_result_id)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+
+        crop_bgr = get_cached_proto_crop(rid)
+        if crop_bgr is None:
+            orig_path = Path(current_app.config["PROCESSED_FOLDER"]) / f"{rid}_original.png"
+            if orig_path.exists():
+                crop_bgr = read_bgr_image(orig_path)
+
+        if crop_bgr is None:
+            return jsonify({"error": "Support crop not found for result_id."}), 404
+
+    try:
+        result = add_support_sample(
+            fabric_type,
+            defect_class,
+            crop_bgr,
+            manager=get_model_manager(),
+        )
+        return jsonify(result), 200
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        current_app.logger.exception("Support add failed: %s", exc)
+        return jsonify({"error": str(exc)}), 500
+
+
+@main_bp.route("/api/history", methods=["GET"])
+def api_history():
+    from app.routes.profiles import query_history_payload
+
+    roll_id = request.args.get("roll_id")
+    decision = request.args.get("decision")
+    return jsonify(query_history_payload(roll_id=roll_id, decision=decision)), 200
+
+
+@main_bp.route("/api/export_csv", methods=["GET"])
+def api_export_csv():
+    from app.routes.profiles import export_history_csv_text
+
+    roll_id = request.args.get("roll_id")
+    decision = request.args.get("decision")
+    csv_text = export_history_csv_text(roll_id=roll_id, decision=decision)
+    return Response(
+        csv_text,
+        status=200,
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=inspection_history.csv"},
+    )
+
+
+@main_bp.route("/api/profiles", methods=["GET", "POST"])
+def api_profiles():
+    from app.routes.profiles import create_profile_from_payload, list_profiles_payload
+
+    if request.method == "GET":
+        return jsonify(list_profiles_payload()), 200
+
+    payload = (
+        request.get_json(silent=True) or {}
+        if request.is_json
+        else dict(request.form)
+    )
+    body, status_code = create_profile_from_payload(payload)
+    return jsonify(body), status_code
+
+
+@main_bp.route("/api/admin/unlock", methods=["POST"])
+def api_admin_unlock():
+    from app.routes.profiles import verify_admin_pin
+
+    payload = (
+        request.get_json(silent=True) or {}
+        if request.is_json
+        else dict(request.form)
+    )
+    if verify_admin_pin(payload.get("pin")):
+        return jsonify({"unlocked": True}), 200
+    return jsonify({"unlocked": False}), 401

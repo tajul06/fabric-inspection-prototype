@@ -72,6 +72,34 @@ def get_model_manager() -> MLModelManagerAdapter:
     return manager
 
 
+def get_support_counts_summary(manager: MLModelManagerAdapter | None = None) -> dict[str, dict[str, int]]:
+    """Return current per-fabric prototype support counts."""
+    active_manager = manager or get_model_manager()
+    return active_manager.get_support_counts()
+
+
+def add_support_sample(
+    fabric_type: str,
+    defect_class: str,
+    crop_bgr: np.ndarray,
+    manager: MLModelManagerAdapter | None = None,
+) -> dict[str, object]:
+    """Save a HITL support crop, reload prototype classifier, and return updated counts."""
+    active_manager = manager or get_model_manager()
+    normalized_fabric = _normalize_support_fabric(fabric_type)
+    saved_path = active_manager.save_support_crop(normalized_fabric, defect_class, crop_bgr)
+    reloaded_counts = active_manager.reload_proto_support(normalized_fabric)
+    support_counts = active_manager.get_support_counts()
+    return {
+        "ok": True,
+        "fabric_type": normalized_fabric,
+        "defect_class": defect_class,
+        "saved_path": str(saved_path),
+        "reloaded_counts": reloaded_counts,
+        "support_counts": support_counts,
+    }
+
+
 @adapt_bp.route("/", methods=["GET", "POST"])
 def adapt_home():
     result = None
