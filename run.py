@@ -1,7 +1,15 @@
 import os
+import sys
 from pathlib import Path
 
 import waitress
+
+
+def get_base_dir() -> Path:
+    """Resolve the application root directory, supporting PyInstaller --onefile."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
 
 
 def configure_offline_env(base_dir: Path) -> None:
@@ -16,7 +24,7 @@ def configure_offline_env(base_dir: Path) -> None:
         os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
 
-configure_offline_env(Path(__file__).resolve().parent)
+configure_offline_env(get_base_dir())
 
 from app import create_app  # noqa: E402
 

@@ -18,6 +18,8 @@ import torch
 import torch.nn as nn
 from torchvision import transforms
 
+from app.onnx_runner import OnnxClassifierSession
+
 LOGGER = logging.getLogger(__name__)
 
 _IMAGENET_MEAN = [0.485, 0.456, 0.406]
@@ -57,7 +59,7 @@ class PatternClassifier:
     def __init__(
         self,
         fabric_type: str,
-        model: nn.Module | None = None,
+        model: nn.Module | OnnxClassifierSession | None = None,
         pattern_labels: list[str] | None = None,
         image_size: int = DEFAULT_IMAGE_SIZE,
         device: str | torch.device = "cpu",
@@ -78,6 +80,8 @@ class PatternClassifier:
     # ------------------------------------------------------------------
     def _prepare_model(self) -> None:
         """Move model to device and set to eval mode."""
+        if isinstance(self.model, OnnxClassifierSession):
+            return
         try:
             self.model.to(self.device)
         except Exception as exc:  # pragma: no cover - defensive
@@ -151,6 +155,9 @@ class PatternClassifier:
         # If model is None, return default
         if self.model is None:
             return (self.pattern_labels[0], 0.5)
+
+        if isinstance(self.model, OnnxClassifierSession):
+            return self.model.predict(image_bgr)
 
         # Convert BGR to RGB
         rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)

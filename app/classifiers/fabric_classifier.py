@@ -20,6 +20,8 @@ import torch.nn as nn
 from torchvision import transforms
 from torchvision.models import resnet50
 
+from app.onnx_runner import OnnxClassifierSession
+
 LOGGER = logging.getLogger(__name__)
 
 DEFAULT_FABRIC_LABELS: list[str] = ["woven", "knitted"]
@@ -69,7 +71,7 @@ class FabricClassifier:
 
     def __init__(
         self,
-        model: nn.Module,
+        model: nn.Module | OnnxClassifierSession,
         fabric_labels: list[str] | None = None,
         transform: Any | None = None,
         device: str | torch.device = "cpu",
@@ -86,7 +88,11 @@ class FabricClassifier:
     # ------------------------------------------------------------------
     # Construction helpers
     # ------------------------------------------------------------------
-    def _prepare_model(self, model: nn.Module) -> nn.Module:
+    def _prepare_model(
+        self, model: nn.Module | OnnxClassifierSession
+    ) -> nn.Module | OnnxClassifierSession:
+        if isinstance(model, OnnxClassifierSession):
+            return model
         try:
             model.to(self.device)
         except Exception as exc:  # pragma: no cover - defensive
@@ -169,6 +175,12 @@ class FabricClassifier:
         ResNet50, and if the top softmax probability is below the threshold use
         the orientation-ratio heuristic instead.
         """
+        if isinstance(self.model, OnnxClassifierSession):
+            label, conf = self.model.predict(image_bgr)
+            if float(conf) < self.confidence_threshold:
+                return self._heuristic_fabric_guess(image_bgr)
+            return label, float(conf)
+
         rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
 
         with torch.inference_mode():

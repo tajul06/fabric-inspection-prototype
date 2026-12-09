@@ -40,6 +40,7 @@ def test_camera_worker_starts_drains_and_stops():
     assert frame is not None and frame.shape == (48, 64, 3)
     worker.stop()
     assert worker.is_running() is False
+    assert worker.get_latest_frame() is None
 
 
 def test_camera_worker_returns_503_when_unavailable(client, monkeypatch):
@@ -98,6 +99,7 @@ def test_camera_worker_stops_cleanly_on_midstream_disconnect():
         time.sleep(0.01)
 
     assert worker.is_running() is False
+    assert worker.get_latest_frame() is None
     assert cap.released is True
 
 
@@ -228,3 +230,16 @@ def test_get_camera_worker_is_thread_safe_in_app_context(app, monkeypatch):
     assert len(created) == 1
     assert len(results) == 2
     assert results[0] is results[1]
+
+
+def test_inspect_latest_returns_503_when_worker_not_running(client, monkeypatch):
+    class StoppedWorkerWithStaleFrame:
+        def is_running(self):
+            return False
+
+        def get_latest_frame(self):
+            return np.zeros((48, 64, 3), dtype=np.uint8)
+
+    monkeypatch.setattr("app.routes.main.get_camera_worker", lambda: StoppedWorkerWithStaleFrame())
+    res = client.post("/api/inspect_latest", json={"roll_id": "ROLL-STOPPED"})
+    assert res.status_code == 503

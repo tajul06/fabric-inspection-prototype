@@ -1,6 +1,7 @@
 import json
 import math
 from pathlib import Path
+import threading
 from typing import Any, Mapping
 import uuid
 
@@ -38,6 +39,7 @@ from ..utils import (
 
 
 main_bp = Blueprint("main", __name__)
+_model_manager_lock = threading.Lock()
 
 
 def parse_positive_float(raw_value: str | None) -> float | None:
@@ -69,11 +71,12 @@ def parse_support_shots(raw_value: str | None) -> int:
 
 
 def get_model_manager() -> MLModelManagerAdapter:
-    manager = current_app.extensions.get("ml_model_manager")
-    if manager is None:
-        manager = MLModelManagerAdapter(MLModelManager(Path(current_app.config["MODEL_DIR"])))
-        current_app.extensions["ml_model_manager"] = manager
-    return manager
+    with _model_manager_lock:
+        manager = current_app.extensions.get("ml_model_manager")
+        if manager is None:
+            manager = MLModelManagerAdapter(MLModelManager(Path(current_app.config["MODEL_DIR"])))
+            current_app.extensions["ml_model_manager"] = manager
+        return manager
 
 
 @main_bp.route("/results/<path:filename>")
@@ -416,6 +419,35 @@ def camera_stream_api():
     )
 
 
+@main_bp.route("/api/camera/frame", methods=["GET"])
+def camera_frame_api():
+    worker = get_camera_worker()
+    if hasattr(worker, "is_running") and not worker.is_running():
+        return (
+            jsonify(
+                {
+                    "available": False,
+                    "error": getattr(worker, "last_error", None) or "Camera is not running.",
+                }
+            ),
+            503,
+        )
+
+    jpeg = worker.get_latest_jpeg()
+    if jpeg is None:
+        return (
+            jsonify(
+                {
+                    "available": False,
+                    "error": getattr(worker, "last_error", None) or "No camera frame available.",
+                }
+            ),
+            503,
+        )
+
+    return Response(jpeg, status=200, mimetype="image/jpeg")
+
+
 def _extract_async_metadata(source: Mapping[str, Any]) -> dict[str, Any]:
     roll_id_raw = str(source.get("roll_id") or "").strip()
     order_id_raw = str(source.get("order_id") or "").strip()
@@ -534,21 +566,33 @@ def api_inspect_latest():
     from app.routes.inspection_helpers import execute_inspection_array
 
     worker = get_camera_worker()
+    if hasattr(worker, "is_running") and not worker.is_running():
+        return jsonify({"error": "Camera is not running."}), 503
+
     frame = worker.get_latest_frame()
     if frame is None:
         return jsonify({"error": "No camera frame available."}), 503
 
-    raw_meta: dict[str, Any] = (
-        request.get_json(silent=True) or {}
-        if request.is_json
-        else dict(request.form)
-    )
+    raw_meta: dict[str, Any] = dict(request.form)
+    if not raw_meta and request.is_json:
+        raw_meta = request.get_json(silent=True) or {}
+
     try:
         meta = _extract_async_metadata(raw_meta)
+        winclip_support: list[np.ndarray] = []
+        if meta["pattern_mode"] == "unknown":
+            for sup_file in request.files.getlist("support_images"):
+                if sup_file is None:
+                    continue
+                sup_bgr = _decode_uploaded_bgr(sup_file)
+                if sup_bgr is not None:
+                    winclip_support.append(apply_clahe_only(sup_bgr))
+
         payload = execute_inspection_array(
             frame,
             get_model_manager(),
             source_filename="camera_latest.jpg",
+            winclip_support=winclip_support or None,
             **meta,
         )
         return jsonify(payload), 200

@@ -1,9 +1,17 @@
 import os
+import sys
 from pathlib import Path
 
 
+def resolve_base_dir() -> Path:
+    """Resolve external application root, supporting PyInstaller --onefile."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
 class Config:
-    BASE_DIR = Path(__file__).resolve().parent.parent
+    BASE_DIR = resolve_base_dir()
 
     SECRET_KEY = os.getenv("FLASK_SECRET_KEY", "dev-secret-change-me")
     SQLALCHEMY_DATABASE_URI = f"sqlite:///{BASE_DIR / 'fabric_inspection.db'}"

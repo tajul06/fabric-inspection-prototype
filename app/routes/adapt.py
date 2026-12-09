@@ -1,4 +1,5 @@
 from pathlib import Path
+import threading
 import uuid
 
 import numpy as np
@@ -12,6 +13,7 @@ from ..utils import allowed_file, apply_clahe_only, read_bgr_image
 
 
 adapt_bp = Blueprint("adapt", __name__, url_prefix="/adapt")
+_model_manager_lock = threading.Lock()
 
 
 def _normalize_support_fabric(raw_value: str) -> str:
@@ -65,11 +67,12 @@ def _resolve_support_root(
 
 
 def get_model_manager() -> MLModelManagerAdapter:
-    manager = current_app.extensions.get("ml_model_manager")
-    if manager is None:
-        manager = MLModelManagerAdapter(MLModelManager(Path(current_app.config["MODEL_DIR"])))
-        current_app.extensions["ml_model_manager"] = manager
-    return manager
+    with _model_manager_lock:
+        manager = current_app.extensions.get("ml_model_manager")
+        if manager is None:
+            manager = MLModelManagerAdapter(MLModelManager(Path(current_app.config["MODEL_DIR"])))
+            current_app.extensions["ml_model_manager"] = manager
+        return manager
 
 
 def get_support_counts_summary(manager: MLModelManagerAdapter | None = None) -> dict[str, dict[str, int]]:

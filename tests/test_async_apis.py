@@ -287,3 +287,81 @@ def test_api_profiles_crud_and_admin_unlock(client, app):
     good_pin = client.post("/api/admin/unlock", json={"pin": "4321"})
     assert good_pin.status_code == 200
     assert good_pin.get_json()["unlocked"] is True
+
+
+def test_api_camera_frame_and_inspect_latest_winclip_multipart(client, monkeypatch):
+    jpeg_bytes = cv2.imencode(".jpg", np.full((32, 32, 3), 120, dtype=np.uint8))[1].tobytes()
+
+    class StoppedWorker:
+        last_error = "Camera stopped"
+
+        def is_running(self):
+            return False
+
+        def get_latest_jpeg(self):
+            return None
+
+    monkeypatch.setattr("app.routes.main.get_camera_worker", lambda: StoppedWorker())
+    res_stopped = client.get("/api/camera/frame")
+    assert res_stopped.status_code == 503
+    assert res_stopped.get_json()["available"] is False
+
+    captured = {}
+
+    class RunningWorker:
+        def is_running(self):
+            return True
+
+        def get_latest_frame(self):
+            return np.full((64, 64, 3), 90, dtype=np.uint8)
+
+        def get_latest_jpeg(self):
+            return jpeg_bytes
+
+    class StubManager:
+        def inspect(self, *args, **kwargs):
+            captured.update(kwargs)
+            return {
+                "fabric_type": "woven",
+                "fabric_confidence": 0.96,
+                "pattern_type": "unknown",
+                "pattern_confidence": 0.0,
+                "anomaly_score": 0.15,
+                "anomaly_map": np.zeros((64, 64), dtype=np.float32),
+                "heatmap": np.zeros((64, 64, 3), dtype=np.uint8),
+                "anomaly_class": "normal",
+                "anomaly_confidence": 0.95,
+                "top_predictions": [("normal", 0.95)],
+                "anomaly_route": "winclip_woven_k3",
+                "proto_crop_bgr": None,
+            }
+
+    monkeypatch.setattr("app.routes.main.get_camera_worker", lambda: RunningWorker())
+    monkeypatch.setattr("app.routes.main.get_model_manager", lambda: StubManager())
+
+    res_frame = client.get("/api/camera/frame")
+    assert res_frame.status_code == 200
+    assert res_frame.mimetype == "image/jpeg"
+    assert res_frame.data == jpeg_bytes
+
+    res_latest = client.post(
+        "/api/inspect_latest",
+        data={
+            "roll_id": "ROLL-WC",
+            "pattern_mode": "unknown",
+            "support_shots": "3",
+            "support_images": [
+                (io.BytesIO(jpeg_bytes), "s1.jpg"),
+                (io.BytesIO(jpeg_bytes), "s2.jpg"),
+                (io.BytesIO(jpeg_bytes), "s3.jpg"),
+            ],
+        },
+        content_type="multipart/form-data",
+    )
+    assert res_latest.status_code == 200
+    payload = res_latest.get_json()
+    assert payload["pattern_type"] == "unknown"
+    assert payload["anomaly_route"] == "winclip_woven_k3"
+    assert captured.get("pattern_mode") == "unknown"
+    assert captured.get("winclip_shots") == 3
+    assert len(captured.get("winclip_support") or []) == 3

@@ -352,11 +352,20 @@
     try {
       let res;
       if (state.cameraMode === "server") {
-        res = await fetch("/api/inspect_latest", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(meta),
-        });
+        if (meta.pattern_mode === "unknown") {
+          const fd = new FormData();
+          appendMetaToFormData(fd, meta);
+          res = await fetch("/api/inspect_latest", {
+            method: "POST",
+            body: fd,
+          });
+        } else {
+          res = await fetch("/api/inspect_latest", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(meta),
+          });
+        }
       } else if (state.cameraMode === "webcam") {
         const blob = await captureVideoFrameBlob($("webcam-feed"));
         const fd = new FormData();
@@ -561,6 +570,8 @@
     // Roll ID status cell
     $("input-roll-id").addEventListener("input", (e) => {
       $("status-roll").textContent = e.target.value.trim() || "--";
+      state.rollFourPointTotal = 0;
+      $("status-4pt").textContent = "0";
     });
 
     // Pattern mode
@@ -707,12 +718,21 @@
       updateWinclipBadge();
     });
     $("btn-winclip-capture").addEventListener("click", async () => {
-      if (state.cameraMode !== "webcam") {
-        HMI.showToast("Capture From Cam requires active webcam fallback, or use Add Reference Images.", "warning");
-        return;
-      }
       try {
-        const blob = await captureVideoFrameBlob($("webcam-feed"));
+        let blob;
+        if (state.cameraMode === "server") {
+          const res = await fetch("/api/camera/frame");
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.error || `Camera frame unavailable (${res.status})`);
+          }
+          blob = await res.blob();
+        } else if (state.cameraMode === "webcam") {
+          blob = await captureVideoFrameBlob($("webcam-feed"));
+        } else {
+          HMI.showToast("Capture From Cam requires active camera stream, or use Add Reference Images.", "warning");
+          return;
+        }
         const file = new File([blob], `support_${Date.now()}.jpg`, { type: "image/jpeg" });
         state.winclipFiles.push(file);
         updateWinclipBadge();

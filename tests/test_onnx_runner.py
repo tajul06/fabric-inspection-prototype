@@ -155,3 +155,96 @@ def test_ml_model_manager_prefers_onnx_and_falls_back_on_corrupt(tmp_path, monke
     # Valid patchcore_woven.onnx and woven_plain.onnx loaded as OnnxPatchcoreSession
     assert isinstance(manager.patchcore_models["woven"], OnnxPatchcoreSession)
     assert isinstance(manager.pattern_anomaly_models["woven_plain"], OnnxPatchcoreSession)
+
+
+def test_adapter_inspect_end_to_end_with_all_onnx_sessions(tmp_path, monkeypatch):
+    from app.adapters.ml_model_manager_adapter import MLModelManagerAdapter
+
+    model_dir = tmp_path / "models"
+    onnx_dir = model_dir / "onnx"
+    (onnx_dir / "patchcore_patterns").mkdir(parents=True)
+    support_knitted = model_dir / "support" / "knitted"
+    (support_knitted / "snag").mkdir(parents=True)
+    (support_knitted / "hole").mkdir(parents=True)
+    cv2.imwrite(str(support_knitted / "snag" / "s1.png"), np.full((32, 32, 3), 210, dtype=np.uint8))
+    cv2.imwrite(str(support_knitted / "hole" / "h1.png"), np.full((32, 32, 3), 30, dtype=np.uint8))
+
+    for fname in (
+        "fabric_classifier.onnx",
+        "pattern_knitted.onnx",
+        "patchcore_knitted.onnx",
+        "proto_knitted_backbone.onnx",
+    ):
+        (onnx_dir / fname).write_bytes(b"valid")
+    (onnx_dir / "patchcore_patterns" / "knitted_plain.onnx").write_bytes(b"valid")
+
+    class FakeFabricSession:
+        def get_inputs(self):
+            return [type("Inp", (), {"name": "input", "shape": [1, 3, 224, 224]})()]
+
+        def run(self, _, feed):
+            # ONNX fabric_labels = ["knitted", "woven"] -> index 0 = knitted
+            return [np.array([[4.0, 0.1]], dtype=np.float32)]
+
+    class FakePatternSession:
+        def get_inputs(self):
+            return [type("Inp", (), {"name": "input", "shape": [1, 3, 224, 224]})()]
+
+        def run(self, _, feed):
+            # knitted pattern_labels = ["plain", "stripe"] -> index 0 = plain
+            return [np.array([[3.5, 0.2]], dtype=np.float32)]
+
+    class FakePatchcoreSession:
+        def get_inputs(self):
+            return [type("Inp", (), {"name": "input", "shape": [1, 3, 256, 256]})()]
+
+        def get_outputs(self):
+            return [
+                type("Out", (), {"name": "pred_score"})(),
+                type("Out", (), {"name": "anomaly_map"})(),
+            ]
+
+        def run(self, _, feed):
+            amap = np.zeros((1, 1, 32, 32), dtype=np.float32)
+            amap[0, 0, 8:24, 8:24] = 1.0
+            return [np.array([0.84], dtype=np.float32), amap]
+
+    class FakeProtoSession:
+        def get_inputs(self):
+            return [type("Inp", (), {"name": "input", "shape": [1, 3, 224, 224]})()]
+
+        def run(self, _, feed):
+            val = float(feed["input"].mean())
+            return [np.array([[val, 0.0]], dtype=np.float32)]
+
+    def fake_loader(path):
+        if path.name == "fabric_classifier.onnx":
+            return FakeFabricSession()
+        if path.name == "pattern_knitted.onnx":
+            return FakePatternSession()
+        if path.name == "proto_knitted_backbone.onnx":
+            return FakeProtoSession()
+        if "patchcore" in path.name or path.parent.name == "patchcore_patterns":
+            return FakePatchcoreSession()
+        return None
+
+    monkeypatch.setattr("app.onnx_runner.load_onnx_session_safe", fake_loader)
+
+    manager = MLModelManager(model_dir=model_dir)
+    assert isinstance(manager.fabric_classifier, OnnxClassifierSession)
+    assert isinstance(manager.pattern_classifiers["knitted"], OnnxClassifierSession)
+    assert isinstance(manager.patchcore_models["knitted"], OnnxPatchcoreSession)
+    assert isinstance(manager.knitted_proto_classifier, OnnxProtoClassifier)
+
+    adapter = MLModelManagerAdapter(manager)
+    img = np.full((64, 64, 3), 205, dtype=np.uint8)
+    result = adapter.inspect(img, img, pattern_mode="auto", fabric_override="auto")
+
+    assert result["fabric_type"] == "knitted"
+    assert result["fabric_confidence"] > 0.9
+    assert result["pattern_type"] == "plain"
+    assert result["pattern_confidence"] > 0.9
+    assert np.isclose(result["anomaly_score"], 0.84)
+    assert result["anomaly_class"] == "snag"
+    assert result["proto_crop_bgr"] is not None
+    assert "knitted_proto" in result["anomaly_route"]

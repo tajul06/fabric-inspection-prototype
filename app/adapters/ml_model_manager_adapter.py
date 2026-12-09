@@ -1,3 +1,4 @@
+import threading
 from typing import Any
 import numpy as np
 from app.ml_models import MLModelManager
@@ -8,6 +9,7 @@ class MLModelManagerAdapter:
 
     def __init__(self, manager: MLModelManager) -> None:
         self._manager = manager
+        self._init_lock = threading.Lock()
 
     def inspect(
         self,
@@ -41,9 +43,11 @@ class MLModelManagerAdapter:
             locked_pattern = None
         else:
             if not hasattr(self, "_fabric_classifier"):
-                from app.classifiers.fabric_classifier import FabricClassifier
+                with self._init_lock:
+                    if not hasattr(self, "_fabric_classifier"):
+                        from app.classifiers.fabric_classifier import FabricClassifier
 
-                self._fabric_classifier = FabricClassifier.from_manager(self._manager)
+                        self._fabric_classifier = FabricClassifier.from_manager(self._manager)
             fabric_type, fabric_conf = self._fabric_classifier.classify_fabric(preprocessed_bgr)
             locked_pattern = None
 
@@ -56,14 +60,16 @@ class MLModelManagerAdapter:
             pattern_type = "unknown"
             pattern_conf = 0.0
 
-            if not hasattr(self, "_winclip_detectors"):
-                self._winclip_detectors = {}
-            if fabric_type not in self._winclip_detectors:
-                from app.detectors.winclip_detector import WinClipDetector
+            if not hasattr(self, "_winclip_detectors") or fabric_type not in self._winclip_detectors:
+                with self._init_lock:
+                    if not hasattr(self, "_winclip_detectors"):
+                        self._winclip_detectors = {}
+                    if fabric_type not in self._winclip_detectors:
+                        from app.detectors.winclip_detector import WinClipDetector
 
-                self._winclip_detectors[fabric_type] = WinClipDetector.from_manager(
-                    self._manager, fabric_type
-                )
+                        self._winclip_detectors[fabric_type] = WinClipDetector.from_manager(
+                            self._manager, fabric_type
+                        )
             anomaly_score, anomaly_map, heatmap = self._winclip_detectors[fabric_type].detect_anomaly(
                 preprocessed_bgr,
                 fabric_type,
@@ -76,28 +82,32 @@ class MLModelManagerAdapter:
                 pattern_type = locked_pattern
                 pattern_conf = 1.0
             else:
-                if not hasattr(self, "_pattern_classifiers"):
-                    self._pattern_classifiers = {}
-                if fabric_type not in self._pattern_classifiers:
-                    from app.classifiers.pattern_classifier import PatternClassifier
+                if not hasattr(self, "_pattern_classifiers") or fabric_type not in self._pattern_classifiers:
+                    with self._init_lock:
+                        if not hasattr(self, "_pattern_classifiers"):
+                            self._pattern_classifiers = {}
+                        if fabric_type not in self._pattern_classifiers:
+                            from app.classifiers.pattern_classifier import PatternClassifier
 
-                    self._pattern_classifiers[fabric_type] = PatternClassifier.from_manager(
-                        self._manager, fabric_type
-                    )
+                            self._pattern_classifiers[fabric_type] = PatternClassifier.from_manager(
+                                self._manager, fabric_type
+                            )
                 pattern_type, pattern_conf = self._pattern_classifiers[fabric_type].classify_pattern(
                     preprocessed_bgr, fabric_type
                 )
                 if roll_id and normalized_override is None:
                     self._manager.set_roll_lock(roll_id, fabric_type, pattern_type)
 
-            if not hasattr(self, "_patchcore_detectors"):
-                self._patchcore_detectors = {}
-            if fabric_type not in self._patchcore_detectors:
-                from app.detectors.patchcore_detector import PatchcoreDetector
+            if not hasattr(self, "_patchcore_detectors") or fabric_type not in self._patchcore_detectors:
+                with self._init_lock:
+                    if not hasattr(self, "_patchcore_detectors"):
+                        self._patchcore_detectors = {}
+                    if fabric_type not in self._patchcore_detectors:
+                        from app.detectors.patchcore_detector import PatchcoreDetector
 
-                self._patchcore_detectors[fabric_type] = PatchcoreDetector.from_manager(
-                    self._manager, fabric_type
-                )
+                        self._patchcore_detectors[fabric_type] = PatchcoreDetector.from_manager(
+                            self._manager, fabric_type
+                        )
             anomaly_score, anomaly_map, heatmap, route_key = self._patchcore_detectors[
                 fabric_type
             ].detect_pattern_anomaly(
@@ -110,7 +120,10 @@ class MLModelManagerAdapter:
         top_predictions: list[tuple[str, float]] = [
             (anomaly_class, float(np.clip(anomaly_conf, 0.0, 1.0)))
         ]
-        proto_crop_bgr: np.ndarray | None = None
+        proto_query_bgr, used_crop = self._manager._extract_proto_query_crop(
+            preprocessed_bgr, anomaly_map
+        )
+        proto_crop_bgr: np.ndarray | None = proto_query_bgr
 
         proto_classifier = (
             self._manager.knitted_proto_classifier
@@ -120,10 +133,6 @@ class MLModelManagerAdapter:
             else None
         )
         if proto_classifier is not None:
-            proto_query_bgr, used_crop = self._manager._extract_proto_query_crop(
-                preprocessed_bgr, anomaly_map
-            )
-            proto_crop_bgr = proto_query_bgr
             if hasattr(proto_classifier, "predict_topk"):
                 topk = proto_classifier.predict_topk(proto_query_bgr, k=2)
             else:

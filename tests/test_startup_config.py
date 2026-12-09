@@ -36,3 +36,27 @@ def test_configure_offline_env_respects_online_cache_warmup(monkeypatch, tmp_pat
     assert Path(os.environ["TIMM_CACHE_DIR"]) == tmp_path / "models" / "cache"
     assert "HF_HUB_OFFLINE" not in os.environ
     assert "TRANSFORMERS_OFFLINE" not in os.environ
+
+
+def test_frozen_pyinstaller_resolves_base_dir_to_executable_parent(monkeypatch, tmp_path):
+    import importlib
+    import sys
+    import app.config as config_module
+
+    fake_exe = tmp_path / "dist" / "FabricInspection.exe"
+    fake_exe.parent.mkdir(parents=True, exist_ok=True)
+    fake_exe.write_bytes(b"")
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(fake_exe))
+
+    assert run_module.get_base_dir() == fake_exe.resolve().parent
+    assert config_module.resolve_base_dir() == fake_exe.resolve().parent
+
+    reloaded = importlib.reload(config_module)
+    try:
+        assert reloaded.Config.BASE_DIR == fake_exe.resolve().parent
+        assert reloaded.Config.MODEL_DIR == fake_exe.resolve().parent / "models"
+    finally:
+        monkeypatch.undo()
+        importlib.reload(config_module)

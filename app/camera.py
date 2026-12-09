@@ -105,6 +105,7 @@ class CameraWorker:
             self._cap = None
             self._thread = None
             self._running = False
+            self._latest_frame = None
 
         self._release_capture(cap)
 
@@ -162,6 +163,7 @@ class CameraWorker:
                 if self._cap is cap:
                     self._cap = None
                 self._running = False
+                self._latest_frame = None
             self._release_capture(cap)
 
     @staticmethod

@@ -1,4 +1,5 @@
 import logging
+import threading
 import uuid
 from enum import Enum
 from pathlib import Path
@@ -75,6 +76,7 @@ class KnittedProtoAnomalyClassifier:
         self.class_names: list[str] = []
         self.prototype_tensor: torch.Tensor | None = None
         self._support_signature: tuple[int, int] = (0, 0)
+        self._lock = threading.RLock()
         self._load_support_prototypes()
 
     def _build_model(self) -> nn.Module:
@@ -195,30 +197,32 @@ class KnittedProtoAnomalyClassifier:
         return (len(files), latest_mtime_ns)
 
     def reload_support_if_needed(self) -> None:
-        signature = self._compute_support_signature()
-        if signature == self._support_signature:
-            return
+        with self._lock:
+            signature = self._compute_support_signature()
+            if signature == self._support_signature:
+                return
 
-        self._support_signature = signature
-        self._load_support_prototypes()
+            self._support_signature = signature
+            self._load_support_prototypes()
 
     def predict_topk(self, image_bgr: np.ndarray, k: int = 2) -> list[tuple[str, float]]:
-        self.reload_support_if_needed()
+        with self._lock:
+            self.reload_support_if_needed()
 
-        if self.prototype_tensor is None or not self.class_names:
-            return []
+            if self.prototype_tensor is None or not self.class_names:
+                return []
 
-        query_embedding = self._embed(image_bgr)
-        distances = torch.cdist(query_embedding.unsqueeze(0), self.prototype_tensor, p=2.0).squeeze(0)
-        logits = -distances
-        probabilities = torch.softmax(logits, dim=0)
+            query_embedding = self._embed(image_bgr)
+            distances = torch.cdist(query_embedding.unsqueeze(0), self.prototype_tensor, p=2.0).squeeze(0)
+            logits = -distances
+            probabilities = torch.softmax(logits, dim=0)
 
-        limit = min(max(1, int(k)), len(self.class_names))
-        top_probs, top_indices = torch.topk(probabilities, k=limit)
-        return [
-            (self.class_names[int(idx.item())], float(prob.item()))
-            for prob, idx in zip(top_probs, top_indices)
-        ]
+            limit = min(max(1, int(k)), len(self.class_names))
+            top_probs, top_indices = torch.topk(probabilities, k=limit)
+            return [
+                (self.class_names[int(idx.item())], float(prob.item()))
+                for prob, idx in zip(top_probs, top_indices)
+            ]
 
     def predict(self, image_bgr: np.ndarray) -> tuple[str, float] | None:
         topk = self.predict_topk(image_bgr, k=1)
@@ -320,6 +324,7 @@ class WinClipFewShotRunner:
         self.model.to(self.device)
         self.model.eval()
         self.transform = self.model.transform
+        self._predict_lock = threading.Lock()
 
     def _prepare_batch(self, images_bgr: list[np.ndarray]) -> torch.Tensor:
         tensors: list[torch.Tensor] = []
@@ -352,11 +357,12 @@ class WinClipFewShotRunner:
         target_name = (class_name or self.default_class_name).strip()
         if not target_name:
             target_name = "fabric"
-        self.model.setup(class_name=target_name, reference_images=support_batch)
 
         query_batch = self._prepare_batch([image_bgr])
-        with torch.inference_mode():
-            prediction = self.model(query_batch)
+        with self._predict_lock:
+            self.model.setup(class_name=target_name, reference_images=support_batch)
+            with torch.inference_mode():
+                prediction = self.model(query_batch)
 
         pred_score = float(prediction.pred_score.squeeze().item())
         anomaly_map = prediction.anomaly_map.squeeze(0).detach().cpu().numpy()
@@ -478,6 +484,7 @@ class MLModelManager:
             "woven": None,
             "knitted": None,
         }
+        self._winclip_lock = threading.Lock()
         self._roll_locks: dict[str, tuple[str, str]] = {}
         self.pattern_labels: dict[str, list[str]] = {
             "woven": ["plain", "stripe", "floral"],
@@ -944,14 +951,15 @@ class MLModelManager:
 
     def _get_winclip_model(self, fabric_type: str) -> WinClipFewShotRunner | None:
         normalized = _canonical_fabric_label(fabric_type)
-        cached = self.winclip_models.get(normalized)
-        if cached is not None:
-            return cached
+        with self._winclip_lock:
+            cached = self.winclip_models.get(normalized)
+            if cached is not None:
+                return cached
 
-        runner = self._load_winclip_model(normalized)
-        if runner is not None:
-            self.winclip_models[normalized] = runner
-        return runner
+            runner = self._load_winclip_model(normalized)
+            if runner is not None:
+                self.winclip_models[normalized] = runner
+            return runner
 
     def detect_winclip(
         self,
@@ -1068,8 +1076,8 @@ class MLModelManager:
             raise ValueError(f"Unsupported fabric_type for support crop: {fabric_type}")
         clean_class = str(defect_class or "").strip().lower().replace(" ", "_")
         clean_class = Path(clean_class).name
-        if not clean_class:
-            raise ValueError("defect_class must be non-empty")
+        if not clean_class or clean_class in {".", ".."}:
+            raise ValueError("defect_class must be a valid non-empty class name")
 
         target_dir = self.model_dir / "support" / fabric / clean_class
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -1089,6 +1097,7 @@ class MLModelManager:
 
     def reload_proto_support(self, fabric_type: str) -> dict[str, int]:
         fabric = _canonical_fabric_label(fabric_type)
+        canonical_root = self.model_dir / "support" / fabric
         if fabric == "knitted":
             if self.knitted_proto_classifier is None:
                 self.knitted_proto_classifier = self._load_knitted_proto_classifier()
@@ -1103,12 +1112,24 @@ class MLModelManager:
         if classifier is None:
             return self.get_support_counts().get(fabric, {})
 
+        if canonical_root.exists() and hasattr(classifier, "support_root"):
+            if Path(classifier.support_root) != canonical_root:
+                classifier.support_root = canonical_root
+                if hasattr(classifier, "_support_signature"):
+                    classifier._support_signature = (0, 0)
+
         if hasattr(classifier, "reload_support"):
             return classifier.reload_support()
 
         if hasattr(classifier, "_load_support_prototypes"):
-            classifier._support_signature = classifier._compute_support_signature()
-            classifier._load_support_prototypes()
+            lock = getattr(classifier, "_lock", None)
+            if lock is not None:
+                with lock:
+                    classifier._support_signature = classifier._compute_support_signature()
+                    classifier._load_support_prototypes()
+            else:
+                classifier._support_signature = classifier._compute_support_signature()
+                classifier._load_support_prototypes()
             return self.get_support_counts().get(fabric, {})
 
         return {}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+import threading
 from typing import Any
 
 import cv2
@@ -158,6 +159,7 @@ class OnnxProtoClassifier:
         self.class_names: list[str] = []
         self.prototypes: np.ndarray | None = None
         self._support_signature: tuple[int, int] = (0, 0)
+        self._lock = threading.RLock()
         self.reload_support()
 
     def _embed(self, image_bgr: np.ndarray) -> np.ndarray:
@@ -181,88 +183,91 @@ class OnnxProtoClassifier:
         return (len(files), latest_mtime_ns)
 
     def reload_support(self) -> dict[str, int]:
-        self._support_signature = self._compute_support_signature()
-        if not self.support_root.exists():
-            LOGGER.warning("Support root not found for ONNX proto classifier: %s", self.support_root)
-            self.class_names = []
-            self.prototypes = None
-            return {}
+        with self._lock:
+            self._support_signature = self._compute_support_signature()
+            if not self.support_root.exists():
+                LOGGER.warning("Support root not found for ONNX proto classifier: %s", self.support_root)
+                self.class_names = []
+                self.prototypes = None
+                return {}
 
-        class_dirs: list[Path] = []
-        used_names: set[str] = set()
+            class_dirs: list[Path] = []
+            used_names: set[str] = set()
 
-        for class_name in self.class_order:
-            candidate = self.support_root / class_name
-            if candidate.is_dir():
-                class_dirs.append(candidate)
-                used_names.add(candidate.name)
+            for class_name in self.class_order:
+                candidate = self.support_root / class_name
+                if candidate.is_dir():
+                    class_dirs.append(candidate)
+                    used_names.add(candidate.name)
 
-        for class_dir in sorted(self.support_root.iterdir()):
-            if not class_dir.is_dir() or class_dir.name in used_names:
-                continue
-            class_dirs.append(class_dir)
+            for class_dir in sorted(self.support_root.iterdir()):
+                if not class_dir.is_dir() or class_dir.name in used_names:
+                    continue
+                class_dirs.append(class_dir)
 
-        class_names: list[str] = []
-        prototypes: list[np.ndarray] = []
-        counts: dict[str, int] = {}
+            class_names: list[str] = []
+            prototypes: list[np.ndarray] = []
+            counts: dict[str, int] = {}
 
-        for class_dir in class_dirs:
-            image_paths = [
-                p
-                for p in sorted(class_dir.iterdir())
-                if p.is_file() and p.suffix.lower() in _VALID_IMAGE_SUFFIXES
-            ]
-            if not image_paths:
-                continue
+            for class_dir in class_dirs:
+                image_paths = [
+                    p
+                    for p in sorted(class_dir.iterdir())
+                    if p.is_file() and p.suffix.lower() in _VALID_IMAGE_SUFFIXES
+                ]
+                if not image_paths:
+                    continue
 
-            embeddings: list[np.ndarray] = []
-            for image_path in image_paths:
-                try:
-                    image_bgr = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
-                    if image_bgr is None:
-                        continue
-                    embeddings.append(self._embed(image_bgr))
-                except Exception as exc:  # pragma: no cover
-                    LOGGER.debug("Could not embed support image %s: %s", image_path, exc)
+                embeddings: list[np.ndarray] = []
+                for image_path in image_paths:
+                    try:
+                        image_bgr = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
+                        if image_bgr is None:
+                            continue
+                        embeddings.append(self._embed(image_bgr))
+                    except Exception as exc:  # pragma: no cover
+                        LOGGER.debug("Could not embed support image %s: %s", image_path, exc)
 
-            if not embeddings:
-                continue
+                if not embeddings:
+                    continue
 
-            class_names.append(class_dir.name)
-            prototypes.append(np.mean(np.stack(embeddings, axis=0), axis=0).astype(np.float32))
-            counts[class_dir.name] = len(embeddings)
+                class_names.append(class_dir.name)
+                prototypes.append(np.mean(np.stack(embeddings, axis=0), axis=0).astype(np.float32))
+                counts[class_dir.name] = len(embeddings)
 
-        if not prototypes:
-            self.class_names = []
-            self.prototypes = None
-            LOGGER.warning("No valid ONNX support prototypes built from %s", self.support_root)
-            return {}
+            if not prototypes:
+                self.class_names = []
+                self.prototypes = None
+                LOGGER.warning("No valid ONNX support prototypes built from %s", self.support_root)
+                return {}
 
-        self.class_names = class_names
-        self.prototypes = np.stack(prototypes, axis=0).astype(np.float32)
-        LOGGER.info(
-            "Loaded ONNX proto support with %d classes from %s",
-            len(self.class_names),
-            self.support_root,
-        )
-        return counts
+            self.class_names = class_names
+            self.prototypes = np.stack(prototypes, axis=0).astype(np.float32)
+            LOGGER.info(
+                "Loaded ONNX proto support with %d classes from %s",
+                len(self.class_names),
+                self.support_root,
+            )
+            return counts
 
     def reload_support_if_needed(self) -> None:
-        signature = self._compute_support_signature()
-        if signature != self._support_signature:
-            self.reload_support()
+        with self._lock:
+            signature = self._compute_support_signature()
+            if signature != self._support_signature:
+                self.reload_support()
 
     def predict_topk(self, image_bgr: np.ndarray, k: int = 2) -> list[tuple[str, float]]:
-        self.reload_support_if_needed()
-        if self.prototypes is None or not self.class_names:
-            return []
+        with self._lock:
+            self.reload_support_if_needed()
+            if self.prototypes is None or not self.class_names:
+                return []
 
-        query = self._embed(image_bgr)
-        distances = np.linalg.norm(self.prototypes - query[None, :], axis=1)
-        probs = _softmax(-distances)
-        limit = min(max(1, int(k)), len(self.class_names))
-        order = np.argsort(-probs)[:limit]
-        return [(self.class_names[int(idx)], float(probs[int(idx)])) for idx in order]
+            query = self._embed(image_bgr)
+            distances = np.linalg.norm(self.prototypes - query[None, :], axis=1)
+            probs = _softmax(-distances)
+            limit = min(max(1, int(k)), len(self.class_names))
+            order = np.argsort(-probs)[:limit]
+            return [(self.class_names[int(idx)], float(probs[int(idx)])) for idx in order]
 
     def predict(self, image_bgr: np.ndarray) -> tuple[str, float] | None:
         topk = self.predict_topk(image_bgr, k=1)
