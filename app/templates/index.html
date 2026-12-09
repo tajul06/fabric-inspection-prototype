@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FABRIC-QC // LINE 01 — Fabric Inspection HMI</title>
+  <link rel="stylesheet" href="/static/css/hmi.css">
+</head>
+<body>
+  <!-- Single-Row 48px ISA-101 Topbar -->
+  <header class="hmi-topbar">
+    <div class="topbar-left">
+      <div class="brand-mark">FABRIC-QC // LINE 01</div>
+      <nav class="topbar-tabs" aria-label="Primary Views">
+        <button type="button" class="tab-btn is-active" data-tab="inspection" id="tab-btn-inspection">Inspection</button>
+        <button type="button" class="tab-btn" data-tab="dashboard" id="tab-btn-dashboard">Dashboard</button>
+        <button type="button" class="tab-btn" data-tab="admin" id="tab-btn-admin">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M5 6V4a3 3 0 0 1 6 0v2h1a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h1zm2-2v2h2V4a1 1 0 1 0-2 0z"/>
+          </svg>
+          Admin / Calibration
+        </button>
+      </nav>
+    </div>
+
+    <div class="topbar-status-cells">
+      <div class="status-cell">
+        <span class="status-cell-label">HW</span>
+        <span class="status-cell-value" id="status-hw">LOCAL ONNX/CPU</span>
+      </div>
+      <div class="status-cell">
+        <span class="status-cell-label">CAM</span>
+        <span class="status-cell-value" id="status-cam">IDLE</span>
+      </div>
+      <div class="status-cell">
+        <span class="status-cell-label">ROLL</span>
+        <span class="status-cell-value" id="status-roll">--</span>
+      </div>
+      <div class="status-cell">
+        <span class="status-cell-label">4-PT</span>
+        <span class="status-cell-value" id="status-4pt">0</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- VIEW 1: INSPECTION -->
+  <main id="view-inspection" class="hmi-view">
+    <!-- Setup Strip -->
+    <section class="setup-strip" aria-label="Inspection Setup Strip">
+      <div class="setup-field">
+        <label for="input-roll-id">Roll ID</label>
+        <input type="text" id="input-roll-id" class="hmi-input hmi-input-md" placeholder="ROLL-001">
+      </div>
+
+      <div class="setup-field">
+        <label for="input-order-id">Buyer / Order</label>
+        <input type="text" id="input-order-id" class="hmi-input hmi-input-md" placeholder="ORD-2026">
+      </div>
+
+      <div class="setup-field">
+        <label for="select-profile">Fabric Profile</label>
+        <select id="select-profile" class="hmi-select">
+          <option value="">Default (0.995 / 0.996)</option>
+          {% for p in profiles %}
+          <option value="{{ p.id }}">{{ p.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="setup-field">
+        <label for="select-pattern-mode">Pattern Mode</label>
+        <select id="select-pattern-mode" class="hmi-select">
+          <option value="auto" selected>Auto (EfficientNet)</option>
+          <option value="unknown">Unknown (WinCLIP)</option>
+        </select>
+      </div>
+
+      <div class="setup-field" id="field-fabric-override" style="display:none;">
+        <label for="select-fabric-override">Fabric Override</label>
+        <select id="select-fabric-override" class="hmi-select">
+          <option value="auto" selected>Auto</option>
+          <option value="knitted">Knitted</option>
+          <option value="woven">Woven</option>
+        </select>
+      </div>
+
+      <div class="setup-field">
+        <label for="select-measurement">Measurement</label>
+        <div class="setup-field-inline">
+          <select id="select-measurement" class="hmi-select">
+            <option value="auto_ratio" selected>Auto Ratio</option>
+            <option value="manual_area">Manual cm</option>
+          </select>
+          <div id="manual-cm-inputs" class="setup-field-inline hidden">
+            <input type="number" id="input-width-cm" class="hmi-input hmi-input-sm" placeholder="W cm" min="0.1" step="0.1">
+            <input type="number" id="input-height-cm" class="hmi-input hmi-input-sm" placeholder="H cm" min="0.1" step="0.1">
+          </div>
+        </div>
+      </div>
+
+      <div class="setup-field">
+        <label for="select-camera-source">Camera Source</label>
+        <div class="setup-field-inline">
+          <select id="select-camera-source" class="hmi-select">
+            <option value="usb0" selected>USB Industrial Cam 0</option>
+            <option value="droidcam">DroidCam MJPEG</option>
+            <option value="upload">Manual Image Upload</option>
+          </select>
+          <input type="text" id="input-droidcam-url" class="hmi-input hmi-input-md hidden" placeholder="http://192.168.1.50:4747/video">
+          <button type="button" id="btn-camera-toggle" class="hmi-btn">Start Cam</button>
+        </div>
+      </div>
+
+      <!-- Auto-Stride Controls -->
+      <div class="setup-field">
+        <label for="select-inspection-mode">Inspection Mode</label>
+        <select id="select-inspection-mode" class="hmi-select">
+          <option value="manual" selected>Manual</option>
+          <option value="autostride">Auto-Stride</option>
+        </select>
+      </div>
+
+      <div class="setup-field">
+        <label for="input-fov-cm">FOV Height (cm)</label>
+        <input type="number" id="input-fov-cm" class="hmi-input hmi-input-sm mono" value="15" min="0" step="0.5">
+      </div>
+
+      <div class="setup-field">
+        <label for="input-speed-cms">Roll Speed (cm/s)</label>
+        <input type="number" id="input-speed-cms" class="hmi-input hmi-input-sm mono" value="10" min="0" step="0.5">
+      </div>
+
+      <div class="setup-field">
+        <label>Stride Interval</label>
+        <div id="stride-ms-readout" class="stride-readout-box">1275 ms</div>
+      </div>
+    </section>
+
+    <!-- 65% / 35% Split Workspace -->
+    <div class="view-container">
+      <div class="inspection-workspace">
+        <!-- LEFT PANE (65%) -->
+        <section class="hmi-panel" aria-label="Inspection Viewports">
+          <div class="panel-header">
+            <h2 class="panel-title">Optical Viewports</h2>
+            <span id="viewport-source-status" class="mono" style="font-size:11px; color:var(--text-muted);">Standby</span>
+          </div>
+
+          <div class="viewports-grid">
+            <!-- Viewport 1: Live Camera Feed / Manual Upload -->
+            <div class="viewport-card">
+              <div class="viewport-controls">
+                <strong style="font-size:11px; text-transform:uppercase;">Live Camera Feed</strong>
+                <input type="file" id="input-manual-file" accept="image/*" class="hidden">
+                <button type="button" id="btn-choose-file" class="hmi-btn hidden">Choose Image</button>
+              </div>
+              <div class="viewport-frame" id="live-feed-frame">
+                <img id="mjpeg-feed" class="hidden" alt="Live MJPEG Stream">
+                <video id="webcam-feed" class="hidden" autoplay playsinline muted></video>
+                <img id="manual-preview" class="hidden" alt="Manual Upload Preview">
+                <div id="live-placeholder" class="viewport-placeholder">
+                  Camera idle. Click <strong>Start Cam</strong> or switch to <strong>Manual Image Upload</strong>.
+                </div>
+              </div>
+              <div class="probe-bar">
+                <span class="mono" id="cam-mode-indicator">MODE: SERVER MJPEG</span>
+                <span class="mono" id="manual-filename-label">No file selected</span>
+              </div>
+            </div>
+
+            <!-- Viewport 2: PatchCore Result + Controls -->
+            <div class="viewport-card">
+              <div class="viewport-controls">
+                <strong style="font-size:11px; text-transform:uppercase;">PatchCore Result</strong>
+                <div class="control-group">
+                  <label class="control-group" style="cursor:pointer;">
+                    <input type="checkbox" id="toggle-bbox"> Bounding Boxes
+                  </label>
+                  <label class="control-group" style="cursor:pointer;">
+                    <input type="checkbox" id="toggle-clahe"> CLAHE
+                  </label>
+                </div>
+              </div>
+              <div class="viewport-frame" id="result-feed-frame">
+                <img id="result-viewport" class="hidden is-clickable" alt="Inspection Result">
+                <div id="result-placeholder" class="viewport-placeholder">
+                  Awaiting capture. Click result image to probe local anomaly score.
+                </div>
+              </div>
+              <div class="viewport-controls">
+                <label class="control-group" for="slider-heatmap-alpha">
+                  Heatmap Opacity <span id="alpha-value-label" class="mono">45%</span>
+                </label>
+                <input type="range" id="slider-heatmap-alpha" min="0" max="100" value="45" style="flex:1;" disabled>
+              </div>
+              <div class="probe-bar" id="probe-readout-bar">
+                <span class="mono" id="probe-coords">XY: (--, --)</span>
+                <span class="mono" id="probe-score">Score: --</span>
+                <span class="mono" id="probe-defect">Class: --</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Inline WinCLIP 3/5/10-shot Reference Stepper -->
+          <div id="winclip-stepper" class="winclip-stepper hidden">
+            <div class="control-group">
+              <strong style="font-size:11px; text-transform:uppercase;">WinCLIP Reference Stepper</strong>
+              <label for="select-winclip-shots" style="font-size:11px;">Shots:</label>
+              <select id="select-winclip-shots" class="hmi-select">
+                <option value="3">3-shot</option>
+                <option value="5" selected>5-shot</option>
+                <option value="10">10-shot</option>
+              </select>
+              <span id="winclip-count-badge" class="badge">0 / 5</span>
+            </div>
+            <div class="control-group">
+              <input type="file" id="input-winclip-files" accept="image/*" multiple class="hidden">
+              <button type="button" id="btn-winclip-upload" class="hmi-btn">Add Reference Images</button>
+              <button type="button" id="btn-winclip-capture" class="hmi-btn">Capture From Cam</button>
+              <button type="button" id="btn-winclip-clear" class="hmi-btn">Clear</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- RIGHT PANE (35%) -->
+        <aside class="hmi-panel right-pane-stack" aria-label="Decision and HITL Panel">
+          <button type="button" id="btn-capture-inspect" class="hmi-btn hmi-btn-primary hmi-btn-lg">
+            CAPTURE &amp; INSPECT [SPACE]
+          </button>
+
+          <!-- Pipeline Status Strip -->
+          <div class="pipeline-strip" id="pipeline-strip">
+            <div class="pipe-step" data-step="clahe">1. CLAHE</div>
+            <div class="pipe-step" data-step="fabric">2. Fabric</div>
+            <div class="pipe-step" data-step="pattern">3. Pattern</div>
+            <div class="pipe-step" data-step="detector">4. Detector</div>
+            <div class="pipe-step" data-step="score">5. 4-Pt</div>
+          </div>
+
+          <!-- ASTM D5430 Decision Banner -->
+          <div id="decision-banner" class="decision-banner">
+            <div>
+              <div class="decision-label" id="decision-label">READY</div>
+              <div class="decision-sub" id="decision-route">Route: --</div>
+            </div>
+            <div class="mono" style="text-align:right;">
+              <div style="font-size:10px; text-transform:uppercase;">ASTM D5430</div>
+              <div id="decision-points" style="font-size:14px; font-weight:700;">0 pts</div>
+            </div>
+          </div>
+
+          <!-- 6 Metrics Grid -->
+          <div class="metrics-grid">
+            <div class="metric-cell">
+              <div class="metric-label">Anomaly Score</div>
+              <div class="metric-value" id="metric-score">--</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-label">Fabric Type</div>
+              <div class="metric-value" id="metric-fabric">--</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-label">Pattern</div>
+              <div class="metric-value" id="metric-pattern">--</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-label">Defect Class</div>
+              <div class="metric-value" id="metric-defect">--</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-label">Confidence</div>
+              <div class="metric-value" id="metric-confidence">--</div>
+            </div>
+            <div class="metric-cell">
+              <div class="metric-label">Defects / Area</div>
+              <div class="metric-value" id="metric-defects">--</div>
+            </div>
+          </div>
+
+          <!-- HITL Verification Bar -->
+          <div id="hitl-bar" class="hitl-bar">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong style="font-size:11px; text-transform:uppercase;">HITL Verification</strong>
+              <span id="hitl-alert-reason" class="mono" style="font-size:10px;">Idle</span>
+            </div>
+            <div class="hitl-actions">
+              <button type="button" id="btn-hitl-confirm" class="hmi-btn hmi-btn-pass" disabled>Confirm</button>
+              <select id="select-hitl-override-class" class="hmi-select" style="flex:1; min-width:95px;">
+                <option value="hole">hole</option>
+                <option value="stain">stain</option>
+                <option value="broken_yarn">broken_yarn</option>
+                <option value="snag">snag</option>
+                <option value="miss_stitch">miss_stitch</option>
+                <option value="normal">normal</option>
+              </select>
+              <button type="button" id="btn-hitl-override" class="hmi-btn hmi-btn-hold" disabled>Override</button>
+              <button type="button" id="btn-hitl-false-pos" class="hmi-btn hmi-btn-reject" disabled>False Positive</button>
+              <button type="button" id="btn-hitl-save-support" class="hmi-btn" disabled>+ Save Crop to Support Set</button>
+            </div>
+          </div>
+
+          <!-- Recent Roll Captures Table -->
+          <div>
+            <div class="panel-header" style="margin-bottom:4px;">
+              <h3 class="panel-title">Recent Roll Captures</h3>
+              <span id="recent-captures-count" class="mono" style="font-size:11px;">0</span>
+            </div>
+            <div class="hmi-table-wrap">
+              <table class="hmi-table">
+                <thead>
+                  <tr>
+                    <th>Roll</th>
+                    <th>Class</th>
+                    <th>Score</th>
+                    <th>4-Pt</th>
+                    <th>Decision</th>
+                  </tr>
+                </thead>
+                <tbody id="recent-captures-body">
+                  <tr>
+                    <td colspan="5" style="text-align:center; color:var(--text-muted);">No captures yet.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </main>
+
+  <!-- VIEW 2: DASHBOARD -->
+  <section id="view-dashboard" class="hmi-view hidden" aria-label="Inspection Dashboard">
+    <div class="view-container">
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="metric-label">Total Inspections</div>
+          <div class="kpi-value" id="kpi-total">0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="metric-label">Avg Anomaly Score</div>
+          <div class="kpi-value" id="kpi-avg-score">0.000</div>
+        </div>
+        <div class="kpi-card">
+          <div class="metric-label">Total 4-Pt Penalty</div>
+          <div class="kpi-value" id="kpi-total-penalty">0</div>
+        </div>
+        <div class="kpi-card">
+          <div class="metric-label">Pass Rate</div>
+          <div class="kpi-value" id="kpi-pass-rate">0.0%</div>
+        </div>
+      </div>
+
+      <div class="bars-grid">
+        <div class="hmi-panel">
+          <div class="panel-header">
+            <h3 class="panel-title">Decision Distribution</h3>
+          </div>
+          <div id="dashboard-decision-bars"></div>
+        </div>
+        <div class="hmi-panel">
+          <div class="panel-header">
+            <h3 class="panel-title">Defect Breakdown</h3>
+          </div>
+          <div id="dashboard-defect-bars"></div>
+        </div>
+      </div>
+
+      <div class="hmi-panel">
+        <div class="panel-header">
+          <h3 class="panel-title">Inspection History</h3>
+          <div class="control-group">
+            <input type="text" id="dash-filter-roll" class="hmi-input hmi-input-md" placeholder="Filter Roll ID">
+            <select id="dash-filter-decision" class="hmi-select">
+              <option value="">All Decisions</option>
+              <option value="PASS">PASS</option>
+              <option value="HOLD">HOLD</option>
+              <option value="REJECT">REJECT</option>
+            </select>
+            <button type="button" id="btn-dash-refresh" class="hmi-btn">Refresh</button>
+            <a id="btn-dash-export" href="/api/export_csv" class="hmi-btn hmi-btn-primary" style="text-decoration:none;">Export CSV</a>
+          </div>
+        </div>
+        <div class="hmi-table-wrap">
+          <table class="hmi-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Roll ID</th>
+                <th>Order</th>
+                <th>Fabric</th>
+                <th>Defect Class</th>
+                <th>Score</th>
+                <th>4-Pt</th>
+                <th>Decision</th>
+              </tr>
+            </thead>
+            <tbody id="dashboard-history-body">
+              <tr><td colspan="8" style="text-align:center; color:var(--text-muted);">Loading...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- VIEW 3: ADMIN / CALIBRATION -->
+  <section id="view-admin" class="hmi-view hidden" aria-label="Admin and Calibration">
+    <div class="view-container">
+      <!-- PIN Gate -->
+      <div id="admin-pin-gate" class="hmi-panel" style="max-width:380px; margin:24px auto;">
+        <div class="panel-header">
+          <h3 class="panel-title">Admin / Calibration PIN Gate</h3>
+        </div>
+        <form id="form-admin-unlock" style="display:flex; flex-direction:column; gap:8px;">
+          <label for="input-admin-pin" style="font-size:11px; font-weight:600;">Enter Calibration PIN</label>
+          <input type="password" id="input-admin-pin" class="hmi-input" placeholder="PIN" required>
+          <button type="submit" class="hmi-btn hmi-btn-primary">Unlock Calibration</button>
+        </form>
+      </div>
+
+      <!-- Unlocked Admin Content -->
+      <div id="admin-workspace" class="admin-grid hidden">
+        <!-- Fabric Profiles Library -->
+        <div class="hmi-panel">
+          <div class="panel-header">
+            <h3 class="panel-title">Fabric Profiles Library</h3>
+            <button type="button" id="btn-admin-refresh-profiles" class="hmi-btn">Refresh</button>
+          </div>
+          <form id="form-create-profile" class="form-grid" style="margin-bottom:10px;">
+            <div class="form-field">
+              <label for="prof-name">Profile Name</label>
+              <input type="text" id="prof-name" class="hmi-input" required placeholder="Cotton Jersey 180gsm">
+            </div>
+            <div class="form-field">
+              <label for="prof-desc">Description</label>
+              <input type="text" id="prof-desc" class="hmi-input" placeholder="Standard line profile">
+            </div>
+            <div class="form-field">
+              <label for="prof-img-thresh">Image Threshold</label>
+              <input type="number" id="prof-img-thresh" class="hmi-input mono" value="0.995" step="0.001" min="0" max="1" required>
+            </div>
+            <div class="form-field">
+              <label for="prof-pix-thresh">Pixel Threshold</label>
+              <input type="number" id="prof-pix-thresh" class="hmi-input mono" value="0.996" step="0.001" min="0" max="1" required>
+            </div>
+            <div class="form-field">
+              <label for="prof-min-area">Min Component Area</label>
+              <input type="number" id="prof-min-area" class="hmi-input mono" value="0.001" step="0.0005" min="0" required>
+            </div>
+            <div class="form-field" style="justify-content:flex-end;">
+              <button type="submit" class="hmi-btn hmi-btn-primary">Create Profile</button>
+            </div>
+          </form>
+
+          <div class="hmi-table-wrap">
+            <table class="hmi-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Img Thresh</th>
+                  <th>Pix Thresh</th>
+                  <th>Min Area</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="admin-profiles-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Prototypical Network Support Library -->
+        <div class="hmi-panel">
+          <div class="panel-header">
+            <h3 class="panel-title">Prototypical Network Support Library</h3>
+          </div>
+          <div id="admin-support-counts" class="metrics-grid" style="grid-template-columns:1fr 1fr; margin-bottom:10px;">
+            <!-- Populated by admin.js -->
+          </div>
+          <form id="form-admin-support-add" class="form-grid">
+            <div class="form-field">
+              <label for="sup-fabric">Fabric Type</label>
+              <select id="sup-fabric" class="hmi-select">
+                <option value="woven">woven</option>
+                <option value="knitted">knitted</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="sup-class">Defect Class</label>
+              <input type="text" id="sup-class" class="hmi-input" placeholder="hole" required>
+            </div>
+            <div class="form-field form-field-full">
+              <label for="sup-file">Support Crop Image</label>
+              <input type="file" id="sup-file" class="hmi-input" accept="image/*" required>
+            </div>
+            <div class="form-field form-field-full">
+              <button type="submit" class="hmi-btn hmi-btn-primary">Add Support Crop &amp; Reload Prototypes</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Status Toast -->
+  <div id="hmi-toast" class="hmi-toast hidden" role="status" aria-live="polite">
+    <span id="hmi-toast-msg"></span>
+    <button type="button" id="hmi-toast-close" class="hmi-btn" style="height:22px; padding:0 6px;">x</button>
+  </div>
+
+  <!-- Bootstrap JSON payload -->
+  <script id="hmi-bootstrap" type="application/json">{{ bootstrap_json | safe }}</script>
+
+  <script defer src="/static/js/inspection.js"></script>
+  <script defer src="/static/js/dashboard.js"></script>
+  <script defer src="/static/js/admin.js"></script>
+</body>
+</html>

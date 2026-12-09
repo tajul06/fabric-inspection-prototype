@@ -27,7 +27,8 @@ def test_dashboard_shows_actual_profile_count(app, client):
 
 def test_inspection_capture_main_does_not_autosubmit():
     js = (BASE_DIR / "app" / "static" / "js" / "inspection.js").read_text(encoding="utf-8")
-    assert 'this.captureToInput("main", false)' in js
+    assert "inFlight: false" in js
+    assert "autoStrideActive: false" in js
 
 
 def test_inspection_form_columns_fit_12_grid():

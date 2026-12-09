@@ -1,3 +1,4 @@
+import json
 import math
 from pathlib import Path
 from typing import Any, Mapping
@@ -201,6 +202,28 @@ def inspection():
             except Exception as exc:
                 current_app.logger.exception("Inspection failed: %s", exc)
                 flash(f"Inspection failed: {exc}", "danger")
+
+    if request.method == "GET":
+        from app.routes.adapt import get_support_counts_summary
+        from app.routes.profiles import list_profiles_payload
+
+        profiles = list_profiles_payload().get("profiles", [])
+        try:
+            support_counts = get_support_counts_summary(get_model_manager())
+        except Exception:
+            support_counts = {}
+        bootstrap_json = json.dumps(
+            {
+                "profiles": profiles,
+                "support_counts": support_counts,
+            }
+        )
+        return render_template(
+            "index.html",
+            profiles=profiles,
+            support_counts=support_counts,
+            bootstrap_json=bootstrap_json,
+        )
 
     recent_runs = InspectionRepository().find_recent(limit=8)
 
