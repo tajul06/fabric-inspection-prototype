@@ -246,7 +246,7 @@ class TestDefectAnalysis:
         assert isinstance(points, int)
 
         # Decision should be valid
-        assert decision in ["Accept", "Hold", "Reject"]
+        assert decision in ["PASS", "HOLD", "REJECT"]
 
         # Defects should be a list
         assert isinstance(defects, list)

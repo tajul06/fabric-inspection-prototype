@@ -22,7 +22,12 @@ class InspectionRecord(db.Model):
     anomaly_confidence = db.Column(db.Float, nullable=False, default=0.0)
 
     four_point_score = db.Column(db.Integer, nullable=False, default=0)
-    decision = db.Column(db.String(16), nullable=False, default="Hold")
+    four_point_penalty = db.Column(db.Integer, nullable=False, default=0)
+    decision = db.Column(db.String(16), nullable=False, default="HOLD")
+
+    roll_id = db.Column(db.String(64), index=True, nullable=True)
+    order_id = db.Column(db.String(64), nullable=True)
+    profile_id = db.Column(db.Integer, db.ForeignKey("fabric_profiles.id"), nullable=True)
 
 
 class FabricProfile(db.Model):

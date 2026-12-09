@@ -155,17 +155,33 @@ def draw_defect_bounding_boxes(
     return canvas
 
 
+_DECISION_LABEL_MAP = {
+    "accept": "PASS",
+    "pass": "PASS",
+    "hold": "HOLD",
+    "reject": "REJECT",
+}
+
+
+def normalize_decision_label(decision: str) -> str:
+    """Map legacy or mixed-case decision labels to PASS / HOLD / REJECT."""
+    raw = (decision or "").strip()
+    return _DECISION_LABEL_MAP.get(raw.lower(), raw.upper())
+
+
 def compute_four_point_score(
     anomaly_map: np.ndarray,
     fabric_width_cm: float | None = None,
     fabric_height_cm: float | None = None,
     anomaly_mask: np.ndarray | None = None,
+    mask_threshold: float = 0.60,
+    min_component_area: float = 0.0,
 ) -> tuple[int, str, list[dict[str, Any]]]:
     h, w = anomaly_map.shape[:2]
     if anomaly_mask is None:
         binary = build_anomaly_mask(
             anomaly_map,
-            threshold=0.60,
+            threshold=mask_threshold,
             apply_morphology=True,
             as_uint8=False,
         )
@@ -185,10 +201,14 @@ def compute_four_point_score(
 
     defects: list[dict[str, Any]] = []
     total_points = 0
+    min_area_ratio = max(0.0, float(min_component_area))
+    pixel_total = float(max(1, h * w))
 
     for component_id in range(1, comp_count):
         x, y, width, height, area = stats[component_id]
-        area_ratio = float(area) / float(h * w)
+        area_ratio = float(area) / pixel_total
+        if min_area_ratio > 0.0 and area_ratio < min_area_ratio:
+            continue
 
         if area_ratio < 0.001:
             points = 1
@@ -222,11 +242,11 @@ def compute_four_point_score(
         )
 
     if total_points <= 4:
-        decision = "Accept"
+        decision = "PASS"
     elif total_points <= 8:
-        decision = "Hold"
+        decision = "HOLD"
     else:
-        decision = "Reject"
+        decision = "REJECT"
 
     return total_points, decision, defects
 

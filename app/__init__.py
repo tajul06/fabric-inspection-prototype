@@ -1,10 +1,47 @@
 from pathlib import Path
 
 from flask import Flask
+from sqlalchemy import text
+from sqlalchemy.engine import Engine
 
 from .config import Config
 from .models import db
 from .routes import register_blueprints
+
+
+def migrate_sqlite_schema(engine: Engine) -> None:
+    """Apply idempotent SQLite column additions to preserve existing data."""
+    if engine.dialect.name != "sqlite":
+        return
+
+    with engine.begin() as conn:
+        rows = conn.execute(text("PRAGMA table_info(inspection_records)")).fetchall()
+        if not rows:
+            return
+
+        existing_cols = {row[1] for row in rows}
+        column_alters = {
+            "roll_id": "ALTER TABLE inspection_records ADD COLUMN roll_id VARCHAR(64)",
+            "order_id": "ALTER TABLE inspection_records ADD COLUMN order_id VARCHAR(64)",
+            "profile_id": (
+                "ALTER TABLE inspection_records "
+                "ADD COLUMN profile_id INTEGER REFERENCES fabric_profiles(id)"
+            ),
+            "four_point_penalty": (
+                "ALTER TABLE inspection_records "
+                "ADD COLUMN four_point_penalty INTEGER NOT NULL DEFAULT 0"
+            ),
+        }
+        for col_name, alter_sql in column_alters.items():
+            if col_name not in existing_cols:
+                conn.execute(text(alter_sql))
+
+        conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_inspection_records_roll_id "
+                "ON inspection_records (roll_id)"
+            )
+        )
 
 
 def create_app(config_class: type[Config] = Config) -> Flask:
@@ -20,5 +57,6 @@ def create_app(config_class: type[Config] = Config) -> Flask:
 
     with app.app_context():
         db.create_all()
+        migrate_sqlite_schema(db.engine)
 
     return app
