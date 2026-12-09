@@ -202,19 +202,27 @@ class KnittedProtoAnomalyClassifier:
         self._support_signature = signature
         self._load_support_prototypes()
 
-    def predict(self, image_bgr: np.ndarray) -> tuple[str, float] | None:
+    def predict_topk(self, image_bgr: np.ndarray, k: int = 2) -> list[tuple[str, float]]:
         self.reload_support_if_needed()
 
         if self.prototype_tensor is None or not self.class_names:
-            return None
+            return []
 
         query_embedding = self._embed(image_bgr)
         distances = torch.cdist(query_embedding.unsqueeze(0), self.prototype_tensor, p=2.0).squeeze(0)
         logits = -distances
         probabilities = torch.softmax(logits, dim=0)
 
-        best_idx = int(torch.argmax(probabilities).item())
-        return self.class_names[best_idx], float(probabilities[best_idx].item())
+        limit = min(max(1, int(k)), len(self.class_names))
+        top_probs, top_indices = torch.topk(probabilities, k=limit)
+        return [
+            (self.class_names[int(idx.item())], float(prob.item()))
+            for prob, idx in zip(top_probs, top_indices)
+        ]
+
+    def predict(self, image_bgr: np.ndarray) -> tuple[str, float] | None:
+        topk = self.predict_topk(image_bgr, k=1)
+        return topk[0] if topk else None
 
 
 class PatchcoreCkptRunner:
@@ -470,6 +478,7 @@ class MLModelManager:
             "woven": None,
             "knitted": None,
         }
+        self._roll_locks: dict[str, tuple[str, str]] = {}
         self.pattern_labels: dict[str, list[str]] = {
             "woven": ["plain", "stripe", "floral"],
             "knitted": ["plain", "stripe"],
@@ -508,6 +517,62 @@ class MLModelManager:
     def requires_winclip_fewshot(self, fabric_type: str, pattern_type: str) -> bool:
         pattern_key = self._build_pattern_key(fabric_type, pattern_type)
         return self.pattern_anomaly_models.get(pattern_key) is None
+
+    def get_roll_lock(self, roll_id: str) -> tuple[str, str] | None:
+        key = str(roll_id or "").strip()
+        if not key:
+            return None
+        return self._roll_locks.get(key)
+
+    def set_roll_lock(self, roll_id: str, fabric_type: str, pattern_type: str) -> None:
+        key = str(roll_id or "").strip()
+        if not key:
+            return
+        self._roll_locks[key] = (
+            _canonical_fabric_label(fabric_type),
+            _canonical_pattern_label(pattern_type),
+        )
+
+    def prewarm(self) -> None:
+        """Run a lightweight dummy forward pass on eager models without loading WinCLIP."""
+        dummy_bgr = np.zeros((224, 224, 3), dtype=np.uint8)
+        try:
+            self.classify_fabric(dummy_bgr)
+        except Exception as exc:
+            LOGGER.warning("Prewarm fabric classifier failed: %s", exc)
+
+        for fabric_type in ("woven", "knitted"):
+            try:
+                if self.pattern_classifiers.get(fabric_type) is not None:
+                    self.classify_pattern(dummy_bgr, fabric_type)
+            except Exception as exc:
+                LOGGER.warning("Prewarm pattern classifier (%s) failed: %s", fabric_type, exc)
+
+            try:
+                inferencer = self.patchcore_models.get(fabric_type)
+                if inferencer is not None:
+                    inferencer.predict(dummy_bgr)
+            except Exception as exc:
+                LOGGER.warning("Prewarm PatchCore (%s) failed: %s", fabric_type, exc)
+
+        for pattern_key, inferencer in self.pattern_anomaly_models.items():
+            if inferencer is None:
+                continue
+            try:
+                inferencer.predict(dummy_bgr)
+            except Exception as exc:
+                LOGGER.warning("Prewarm pattern anomaly model (%s) failed: %s", pattern_key, exc)
+
+        for fabric_type, proto_clf in (
+            ("knitted", self.knitted_proto_classifier),
+            ("woven", self.woven_proto_classifier),
+        ):
+            if proto_clf is None:
+                continue
+            try:
+                proto_clf.predict(dummy_bgr)
+            except Exception as exc:
+                LOGGER.warning("Prewarm proto classifier (%s) failed: %s", fabric_type, exc)
 
     def _find_first_existing(self, candidates: list[Path]) -> Path | None:
         for candidate in candidates:
@@ -925,7 +990,7 @@ class MLModelManager:
         return self._find_first_existing(candidates)
 
     def _resolve_knitted_proto_support_root(self) -> Path | None:
-        candidates: list[Path] = []
+        candidates: list[Path] = [self.model_dir / "support" / "knitted"]
         for root in self.workspace_roots:
             candidates.extend(
                 [
@@ -950,7 +1015,7 @@ class MLModelManager:
         return self._find_first_existing(candidates)
 
     def _resolve_woven_proto_support_root(self) -> Path | None:
-        candidates: list[Path] = []
+        candidates: list[Path] = [self.model_dir / "support" / "woven"]
         for root in self.workspace_roots:
             candidates.extend(
                 [
@@ -961,6 +1026,92 @@ class MLModelManager:
                 ]
             )
         return self._find_first_existing(candidates)
+
+    def _get_support_root_for_fabric(self, fabric_type: str) -> Path | None:
+        fabric = _canonical_fabric_label(fabric_type)
+        if fabric == "knitted":
+            return self._resolve_knitted_proto_support_root()
+        if fabric == "woven":
+            return self._resolve_woven_proto_support_root()
+        return None
+
+    def get_support_counts(self) -> dict[str, dict[str, int]]:
+        valid_suffixes = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp"}
+        result: dict[str, dict[str, int]] = {"knitted": {}, "woven": {}}
+        for fabric in ("knitted", "woven"):
+            support_root = self._get_support_root_for_fabric(fabric)
+            if support_root is None or not support_root.exists():
+                continue
+            counts: dict[str, int] = {}
+            for class_dir in sorted(support_root.iterdir()):
+                if not class_dir.is_dir():
+                    continue
+                img_count = sum(
+                    1
+                    for p in class_dir.iterdir()
+                    if p.is_file() and p.suffix.lower() in valid_suffixes
+                )
+                if img_count > 0:
+                    counts[class_dir.name] = img_count
+            result[fabric] = counts
+        return result
+
+    def save_support_crop(
+        self,
+        fabric_type: str,
+        defect_class: str,
+        crop_bgr: np.ndarray,
+        filename: str | None = None,
+    ) -> Path:
+        fabric = _canonical_fabric_label(fabric_type)
+        if fabric not in {"knitted", "woven"}:
+            raise ValueError(f"Unsupported fabric_type for support crop: {fabric_type}")
+        clean_class = str(defect_class or "").strip().lower().replace(" ", "_")
+        clean_class = Path(clean_class).name
+        if not clean_class:
+            raise ValueError("defect_class must be non-empty")
+
+        target_dir = self.model_dir / "support" / fabric / clean_class
+        target_dir.mkdir(parents=True, exist_ok=True)
+
+        if filename:
+            safe_name = Path(filename).name
+            if not Path(safe_name).suffix:
+                safe_name = f"{safe_name}.png"
+        else:
+            safe_name = f"hitl_{uuid.uuid4().hex[:12]}.png"
+
+        target_path = target_dir / safe_name
+        ok = cv2.imwrite(str(target_path), crop_bgr)
+        if not ok:
+            raise RuntimeError(f"Failed to write support crop to {target_path}")
+        return target_path
+
+    def reload_proto_support(self, fabric_type: str) -> dict[str, int]:
+        fabric = _canonical_fabric_label(fabric_type)
+        if fabric == "knitted":
+            if self.knitted_proto_classifier is None:
+                self.knitted_proto_classifier = self._load_knitted_proto_classifier()
+            classifier = self.knitted_proto_classifier
+        elif fabric == "woven":
+            if self.woven_proto_classifier is None:
+                self.woven_proto_classifier = self._load_woven_proto_classifier()
+            classifier = self.woven_proto_classifier
+        else:
+            return {}
+
+        if classifier is None:
+            return self.get_support_counts().get(fabric, {})
+
+        if hasattr(classifier, "reload_support"):
+            return classifier.reload_support()
+
+        if hasattr(classifier, "_load_support_prototypes"):
+            classifier._support_signature = classifier._compute_support_signature()
+            classifier._load_support_prototypes()
+            return self.get_support_counts().get(fabric, {})
+
+        return {}
 
     def _load_knitted_proto_classifier(self) -> KnittedProtoAnomalyClassifier | OnnxProtoClassifier | None:
         support_root = self._resolve_knitted_proto_support_root()
