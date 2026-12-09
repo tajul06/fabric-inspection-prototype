@@ -186,7 +186,7 @@ class TestImageUtils:
         assert points > 0
 
         # Should have decision
-        assert decision in ["Accept", "Hold", "Reject"]
+        assert decision in ["PASS", "HOLD", "REJECT"]
 
         # Defects should have required fields
         for defect in defects:
