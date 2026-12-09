@@ -5,6 +5,7 @@ These tests validate that the complete inspection pipeline works end-to-end.
 They serve as regression tests during refactoring - if these pass, the pipeline works.
 """
 import time
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -96,8 +97,10 @@ class TestPipelineIntegration:
 
                 # Performance shouldn't regress significantly (allow 50% variance)
                 if duration_ms > baseline["duration_ms"] * 1.5:
-                    pytest.warn(
-                        f"Performance regression: {baseline['duration_ms']:.1f}ms -> {duration_ms:.1f}ms"
+                    warnings.warn(
+                        f"Performance regression: {baseline['duration_ms']:.1f}ms -> {duration_ms:.1f}ms",
+                        UserWarning,
+                        stacklevel=2,
                     )
 
     def test_pipeline_with_synthetic_woven(

@@ -2,12 +2,10 @@
 setlocal
 
 if not exist .venv (
-    python -m venv .venv
+    uv venv --python 3.12 .venv
 )
 
-call .venv\Scripts\activate
-pip install --upgrade pip
-pip install -r requirements_cuda.txt
-pyinstaller --clean --noconfirm main.spec
+uv pip install --python .venv\Scripts\python.exe -r requirements_cuda.txt
+.venv\Scripts\pyinstaller.exe --clean --noconfirm main.spec
 
 echo CUDA build complete. Output in dist\

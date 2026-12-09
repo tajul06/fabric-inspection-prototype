@@ -2,12 +2,10 @@
 setlocal
 
 if not exist .venv (
-    python -m venv .venv
+    uv venv --python 3.12 .venv
 )
 
-call .venv\Scripts\activate
-pip install --upgrade pip
-pip install -r requirements_cpu.txt
-pyinstaller --clean --noconfirm main.spec
+uv pip install --python .venv\Scripts\python.exe -r requirement_cpu1.txt pyinstaller==6.14.1
+.venv\Scripts\pyinstaller.exe --clean --noconfirm main.spec
 
 echo CPU build complete. Output in dist\

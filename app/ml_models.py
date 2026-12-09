@@ -73,7 +73,7 @@ class KnittedProtoAnomalyClassifier:
         self._load_support_prototypes()
 
     def _build_model(self) -> nn.Module:
-        raw_state = torch.load(self.ckpt_path, map_location="cpu")
+        raw_state = torch.load(self.ckpt_path, map_location="cpu", weights_only=False)
         if not isinstance(raw_state, dict):
             raise ValueError(f"Unexpected knitted proto checkpoint format: {self.ckpt_path}")
 
@@ -531,7 +531,7 @@ class MLModelManager:
 
         if weights_path is not None:
             try:
-                loaded = torch.load(weights_path, map_location=self.device)
+                loaded = torch.load(weights_path, map_location=self.device, weights_only=False)
                 if isinstance(loaded, dict):
                     if isinstance(loaded.get("class_to_idx"), dict):
                         raw_mapping = loaded["class_to_idx"]
@@ -666,7 +666,7 @@ class MLModelManager:
             return None
 
         try:
-            loaded = torch.load(ckpt_path, map_location=self.device)
+            loaded = torch.load(ckpt_path, map_location=self.device, weights_only=False)
             if not isinstance(loaded, dict):
                 LOGGER.warning("Unexpected pattern classifier format for %s", ckpt_path)
                 return None

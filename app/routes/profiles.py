@@ -16,9 +16,13 @@ def profiles_home():
             return redirect(url_for("profiles.profiles_home"))
 
         description = request.form.get("description", "").strip()
-        image_threshold = float(request.form.get("image_threshold", "0.995"))
-        pixel_threshold = float(request.form.get("pixel_threshold", "0.996"))
-        min_component_area = float(request.form.get("min_component_area", "0.001"))
+        try:
+            image_threshold = float(request.form.get("image_threshold", "0.995"))
+            pixel_threshold = float(request.form.get("pixel_threshold", "0.996"))
+            min_component_area = float(request.form.get("min_component_area", "0.001"))
+        except ValueError:
+            flash("Thresholds and minimum component area must be valid numbers.", "warning")
+            return redirect(url_for("profiles.profiles_home"))
 
         existing = FabricProfile.query.filter(
             func.lower(FabricProfile.name) == name.lower()

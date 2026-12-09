@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from flask_sqlalchemy import SQLAlchemy
 
@@ -10,7 +10,7 @@ class InspectionRecord(db.Model):
     __tablename__ = "inspection_records"
 
     id = db.Column(db.Integer, primary_key=True)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
     source_filename = db.Column(db.String(255), nullable=False)
     result_id = db.Column(db.String(64), unique=True, nullable=False)
 
@@ -36,7 +36,7 @@ class FabricProfile(db.Model):
     pixel_threshold = db.Column(db.Float, nullable=False, default=0.996)
     min_component_area = db.Column(db.Float, nullable=False, default=0.001)
 
-    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
     active = db.Column(db.Boolean, nullable=False, default=True)
 
 
@@ -44,7 +44,7 @@ class AdaptationRun(db.Model):
     __tablename__ = "adaptation_runs"
 
     id = db.Column(db.Integer, primary_key=True)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
 
     shots = db.Column(db.Integer, nullable=False)
     fabric_type = db.Column(db.String(32), nullable=False)

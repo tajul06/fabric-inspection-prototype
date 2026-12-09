@@ -3,14 +3,16 @@
 ## 1. Environment
 
 ### CPU
-1. Create a virtual environment.
-2. Install dependencies:
-   - `pip install -r requirements_cpu.txt`
+1. Create a local virtual environment with `uv`:
+   - `uv venv --python 3.12 .venv`
+2. Install dependencies into `.venv` with `uv`:
+   - `uv pip install --python .venv\Scripts\python.exe -r requirement_cpu1.txt`
 
 ### CUDA
-1. Install CUDA-compatible PyTorch first if needed.
-2. Install dependencies:
-   - `pip install -r requirements_cuda.txt`
+1. Create a local virtual environment with `uv`:
+   - `uv venv --python 3.12 .venv`
+2. Install CUDA-compatible PyTorch first if needed, then dependencies with `uv`:
+   - `uv pip install --python .venv\Scripts\python.exe -r requirements_cuda.txt`
 
 ## 2. Model Files
 

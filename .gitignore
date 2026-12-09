@@ -47,6 +47,7 @@ Thumbs.db
 # ML/Data files - Large model files and processed data
 *.pth
 *.pt
+*.ckpt
 *.onnx
 *.pb
 *.h5
@@ -59,8 +60,15 @@ Thumbs.db
 processed/
 uploads/
 cache/
+tests/temp/
+tests/baseline_results.json
+*.db
 *.log
 debug_*.py
+
+# Agent / Worktree Scratch
+.claude/
+.superpowers/
 
 # Build outputs
 build/

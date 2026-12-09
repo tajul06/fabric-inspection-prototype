@@ -1,3 +1,4 @@
+import math
 from pathlib import Path
 import uuid
 
@@ -287,6 +288,8 @@ def blend_api():
     try:
         result_id = safe_result_id(str(payload.get("result_id", "")))
         alpha = float(payload.get("alpha", 0.45))
+        if not math.isfinite(alpha):
+            raise ValueError("alpha must be a finite number.")
     except Exception as exc:
         return jsonify({"error": str(exc)}), 400
 

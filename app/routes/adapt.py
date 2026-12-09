@@ -155,7 +155,7 @@ def adapt_home():
                         sample_paths.append(sample_path)
                         normal_samples_bgr.append(apply_clahe_only(read_bgr_image(sample_path)))
 
-                    result = manager.inspect(original, preprocessed, normal_samples=normal_samples_bgr)
+                    result = manager.inspect(original, preprocessed, normal_samples=normal_samples_bgr, pattern_mode="unknown")
                     result["fewshot_samples_used"] = min(5, len(normal_samples_bgr))
                     result["support_set_added"] = support_set_added
                     result["support_class"] = support_class if support_set_added > 0 else None
@@ -217,7 +217,7 @@ def adapt_home():
                         sample_paths.append(sample_path)
                         normal_samples_bgr.append(apply_clahe_only(read_bgr_image(sample_path)))
 
-                    result = manager.inspect(original, preprocessed, normal_samples=normal_samples_bgr)
+                    result = manager.inspect(original, preprocessed, normal_samples=normal_samples_bgr, pattern_mode="unknown")
                     result["fewshot_samples_used"] = min(5, len(normal_samples_bgr))
 
                     run = AdaptationRun(
