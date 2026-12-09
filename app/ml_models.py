@@ -19,6 +19,11 @@ except Exception:  # pragma: no cover
     timm = None  # type: ignore
     HAS_TIMM_RUNTIME = False
 
+from .onnx_runner import (
+    OnnxClassifierSession,
+    OnnxPatchcoreSession,
+    OnnxProtoClassifier,
+)
 from .utils import build_heatmap, normalize_map
 
 try:
@@ -445,6 +450,7 @@ def _fabric_to_subset_name(fabric_type: str) -> str:
 class MLModelManager:
     def __init__(self, model_dir: Path) -> None:
         self.model_dir = Path(model_dir)
+        self.onnx_dir = self.model_dir / "onnx"
         self.project_root = self.model_dir.parent
         self.workspace_roots = [self.project_root]
         parent_root = self.project_root.parent
@@ -509,7 +515,18 @@ class MLModelManager:
                 return candidate
         return None
 
-    def _load_fabric_classifier(self) -> nn.Module:
+    def _load_fabric_classifier(self) -> Any:
+        onnx_path = self.onnx_dir / "fabric_classifier.onnx"
+        if onnx_path.exists():
+            try:
+                labels = ["knitted", "woven"]
+                session = OnnxClassifierSession(onnx_path, class_names=labels)
+                self.fabric_labels = labels
+                LOGGER.info("Loaded fabric classifier ONNX session from %s", onnx_path)
+                return session
+            except Exception as exc:
+                LOGGER.warning("Failed to load fabric classifier ONNX %s: %s", onnx_path, exc)
+
         classifier_candidates = [
             self.model_dir / "fabric_classifier_resnet50.pth",
             self.model_dir / "fabric_classifier_resnet50.pt",
@@ -620,6 +637,16 @@ class MLModelManager:
         return self._find_first_existing(candidates)
 
     def _load_patchcore_model(self, fabric_type: str) -> Any:
+        normalized = _canonical_fabric_label(fabric_type)
+        onnx_path = self.onnx_dir / f"patchcore_{normalized}.onnx"
+        if onnx_path.exists():
+            try:
+                runner = OnnxPatchcoreSession(onnx_path)
+                LOGGER.info("Loaded PatchCore ONNX session for %s from %s", normalized, onnx_path)
+                return runner
+            except Exception as exc:
+                LOGGER.warning("Failed to load PatchCore ONNX %s: %s", onnx_path, exc)
+
         ckpt_path = self._resolve_patchcore_ckpt(fabric_type)
         if ckpt_path is None:
             LOGGER.warning("No PatchCore checkpoint found for %s", fabric_type)
@@ -655,7 +682,18 @@ class MLModelManager:
             )
         return self._find_first_existing(candidates)
 
-    def _load_pattern_classifier(self, fabric_type: str) -> nn.Module | None:
+    def _load_pattern_classifier(self, fabric_type: str) -> Any:
+        normalized_fabric = _canonical_fabric_label(fabric_type)
+        onnx_path = self.onnx_dir / f"pattern_{normalized_fabric}.onnx"
+        if onnx_path.exists():
+            try:
+                labels = self.pattern_labels.get(normalized_fabric, ["plain"])
+                session = OnnxClassifierSession(onnx_path, class_names=labels)
+                LOGGER.info("Loaded pattern classifier ONNX session for %s from %s", normalized_fabric, onnx_path)
+                return session
+            except Exception as exc:
+                LOGGER.warning("Failed to load pattern classifier ONNX %s: %s", onnx_path, exc)
+
         ckpt_path = self._resolve_pattern_classifier_ckpt(fabric_type)
         if ckpt_path is None:
             LOGGER.warning("No pattern classifier checkpoint found for %s", fabric_type)
@@ -766,10 +804,25 @@ class MLModelManager:
 
     def _load_pattern_anomaly_models(self) -> dict[str, Any]:
         models: dict[str, Any] = {}
-        if not HAS_ANOMALIB_RUNTIME:
-            return models
+        keys = set(self._pattern_detector_keys())
+        onnx_patterns_dir = self.onnx_dir / "patchcore_patterns"
+        if onnx_patterns_dir.exists() and onnx_patterns_dir.is_dir():
+            for onnx_file in onnx_patterns_dir.glob("*.onnx"):
+                keys.add(onnx_file.stem.strip().lower())
 
-        for key in self._pattern_detector_keys():
+        for key in sorted(keys):
+            onnx_path = onnx_patterns_dir / f"{key}.onnx"
+            if onnx_path.exists():
+                try:
+                    models[key] = OnnxPatchcoreSession(onnx_path)
+                    LOGGER.info("Loaded pattern-based PatchCore ONNX session for %s from %s", key, onnx_path)
+                    continue
+                except Exception as exc:
+                    LOGGER.warning("Failed to load pattern-based ONNX %s: %s", onnx_path, exc)
+
+            if not HAS_ANOMALIB_RUNTIME:
+                continue
+
             ckpt_path = self._resolve_pattern_anomaly_ckpt(key)
             if ckpt_path is None:
                 continue
@@ -909,13 +962,25 @@ class MLModelManager:
             )
         return self._find_first_existing(candidates)
 
-    def _load_knitted_proto_classifier(self) -> KnittedProtoAnomalyClassifier | None:
-        ckpt_path = self._resolve_knitted_proto_ckpt()
-        if ckpt_path is None:
-            return None
-
+    def _load_knitted_proto_classifier(self) -> KnittedProtoAnomalyClassifier | OnnxProtoClassifier | None:
         support_root = self._resolve_knitted_proto_support_root()
         if support_root is None:
+            return None
+
+        onnx_path = self.onnx_dir / "proto_knitted_backbone.onnx"
+        if onnx_path.exists():
+            try:
+                classifier = OnnxProtoClassifier(
+                    onnx_path=onnx_path,
+                    support_root=support_root,
+                )
+                LOGGER.info("Loaded knitted proto ONNX classifier from %s", onnx_path)
+                return classifier
+            except Exception as exc:
+                LOGGER.warning("Failed loading knitted proto ONNX classifier: %s", exc)
+
+        ckpt_path = self._resolve_knitted_proto_ckpt()
+        if ckpt_path is None:
             return None
 
         try:
@@ -930,13 +995,26 @@ class MLModelManager:
             LOGGER.warning("Failed loading knitted proto anomaly classifier: %s", exc)
             return None
 
-    def _load_woven_proto_classifier(self) -> KnittedProtoAnomalyClassifier | None:
-        ckpt_path = self._resolve_woven_proto_ckpt()
-        if ckpt_path is None:
-            return None
-
+    def _load_woven_proto_classifier(self) -> KnittedProtoAnomalyClassifier | OnnxProtoClassifier | None:
         support_root = self._resolve_woven_proto_support_root()
         if support_root is None:
+            return None
+
+        onnx_path = self.onnx_dir / "proto_woven_backbone.onnx"
+        if onnx_path.exists():
+            try:
+                classifier = OnnxProtoClassifier(
+                    onnx_path=onnx_path,
+                    support_root=support_root,
+                    class_order=self.woven_fault_class_order,
+                )
+                LOGGER.info("Loaded woven proto ONNX classifier from %s", onnx_path)
+                return classifier
+            except Exception as exc:
+                LOGGER.warning("Failed loading woven proto ONNX classifier: %s", exc)
+
+        ckpt_path = self._resolve_woven_proto_ckpt()
+        if ckpt_path is None:
             return None
 
         try:
@@ -953,6 +1031,12 @@ class MLModelManager:
             return None
 
     def classify_fabric(self, image_bgr: np.ndarray) -> tuple[str, float]:
+        if isinstance(self.fabric_classifier, OnnxClassifierSession):
+            label, conf = self.fabric_classifier.predict(image_bgr)
+            if conf < 0.51:
+                return self._heuristic_fabric_guess(image_bgr)
+            return label, conf
+
         rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
 
         with torch.inference_mode():
@@ -973,6 +1057,9 @@ class MLModelManager:
 
         if classifier is None:
             return (labels[0], 0.5)
+
+        if isinstance(classifier, OnnxClassifierSession):
+            return classifier.predict(image_bgr)
 
         rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
         image_size = int(self.pattern_image_size.get(normalized_fabric, 224))
