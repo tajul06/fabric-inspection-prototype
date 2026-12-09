@@ -15,6 +15,7 @@ from flask import (
 )
 from werkzeug.utils import secure_filename
 
+from ..adapters import MLModelManagerAdapter
 from ..ml_models import MLModelManager
 from ..models import InspectionRecord, db
 from ..utils import (
@@ -62,10 +63,10 @@ def parse_support_shots(raw_value: str | None) -> int:
     return shots
 
 
-def get_model_manager() -> MLModelManager:
+def get_model_manager() -> MLModelManagerAdapter:
     manager = current_app.extensions.get("ml_model_manager")
     if manager is None:
-        manager = MLModelManager(Path(current_app.config["MODEL_DIR"]))
+        manager = MLModelManagerAdapter(MLModelManager(Path(current_app.config["MODEL_DIR"])))
         current_app.extensions["ml_model_manager"] = manager
     return manager
 
@@ -77,55 +78,18 @@ def result_file(filename: str):
 
 @main_bp.route("/", methods=["GET", "POST"])
 def inspection():
+    """Main inspection route - orchestrates form parsing, ML inference, and result processing."""
+    from app.routes.inspection_helpers import parse_inspection_request, process_inspection_result
+    from app.repositories import InspectionRepository
+
     result = None
 
     if request.method == "POST":
+        params = parse_inspection_request(request)
+        for warning_msg in params.warnings:
+            flash(warning_msg, "warning")
+
         upload = request.files.get("image")
-
-        measurement_mode = (request.form.get("measurement_mode", "auto_ratio") or "auto_ratio").strip().lower()
-        if measurement_mode not in {"auto_ratio", "manual_area"}:
-            measurement_mode = "auto_ratio"
-
-        pattern_mode = (request.form.get("pattern_mode", "auto") or "auto").strip().lower()
-        if pattern_mode not in {"auto", "unknown"}:
-            pattern_mode = "auto"
-
-        fabric_override = (request.form.get("fabric_override", "auto") or "auto").strip().lower()
-        if fabric_override not in {"auto", "knitted", "woven"}:
-            fabric_override = "auto"
-
-        support_shots = 5
-        if pattern_mode == "unknown":
-            try:
-                support_shots = parse_support_shots(request.form.get("support_shots", "5"))
-            except ValueError as exc:
-                flash(str(exc), "warning")
-                support_shots = 5
-
-        width_raw = request.form.get("fabric_width_cm", "")
-        height_raw = request.form.get("fabric_height_cm", "")
-        fabric_width_cm: float | None = None
-        fabric_height_cm: float | None = None
-
-        if measurement_mode == "manual_area":
-            try:
-                fabric_width_cm = parse_positive_float(width_raw)
-                fabric_height_cm = parse_positive_float(height_raw)
-            except ValueError:
-                flash("Fabric width/height must be positive numbers. Switched to Auto Ratio.", "warning")
-                measurement_mode = "auto_ratio"
-                fabric_width_cm = None
-                fabric_height_cm = None
-
-            if (fabric_width_cm is None) != (fabric_height_cm is None):
-                flash(
-                    "Manual Area mode needs both width and height. Switched to Auto Ratio.",
-                    "warning",
-                )
-                measurement_mode = "auto_ratio"
-                fabric_width_cm = None
-                fabric_height_cm = None
-
         if upload is None or upload.filename == "":
             flash("Please upload an image first.", "warning")
         elif not allowed_file(upload.filename, current_app.config["ALLOWED_EXTENSIONS"]):
@@ -141,7 +105,7 @@ def inspection():
                 preprocessed = apply_clahe_only(original)
 
                 winclip_support: list[np.ndarray] = []
-                if pattern_mode == "unknown":
+                if params.pattern_mode == "unknown":
                     support_files = request.files.getlist("support_images")
                     if not support_files or not any(file and file.filename for file in support_files):
                         raise ValueError("WinCLIP requires support images.")
@@ -157,69 +121,32 @@ def inspection():
                         support_file.save(support_path)
                         winclip_support.append(apply_clahe_only(read_bgr_image(support_path)))
 
-                    if len(winclip_support) < support_shots:
-                        raise ValueError(f"WinCLIP requires {support_shots} support images.")
+                    if len(winclip_support) < params.support_shots:
+                        raise ValueError(f"WinCLIP requires {params.support_shots} support images.")
 
                 manager = get_model_manager()
                 inference = manager.inspect(
                     original,
                     preprocessed,
-                    pattern_mode=pattern_mode,
-                    fabric_override=fabric_override,
+                    pattern_mode=params.pattern_mode,
+                    fabric_override=params.fabric_override,
                     winclip_support=winclip_support,
-                    winclip_shots=support_shots,
+                    winclip_shots=params.support_shots,
                 )
-
-                mask_threshold = 0.60
 
                 result_id = uuid.uuid4().hex
                 processed_dir = Path(current_app.config["PROCESSED_FOLDER"])
-
-                original_name = f"{result_id}_original.png"
-                preprocessed_name = f"{result_id}_preprocessed.png"
-                heatmap_name = f"{result_id}_heatmap.png"
-                bbox_name = f"{result_id}_bbox.png"
-                blended_name = f"{result_id}_blend_45.png"
-                anomaly_map_name = f"{result_id}_anomaly.npy"
-
-                save_bgr_image(processed_dir / original_name, original)
-                save_bgr_image(processed_dir / preprocessed_name, preprocessed)
-
-                save_bgr_image(processed_dir / heatmap_name, inference["heatmap"])
-
-                anomaly_mask = build_anomaly_mask(
-                    inference["anomaly_map"],
-                    threshold=mask_threshold,
-                    apply_morphology=True,
-                    as_uint8=True,
+                processing_result = process_inspection_result(
+                    inference=inference,
+                    original_bgr=original,
+                    preprocessed_bgr=preprocessed,
+                    result_id=result_id,
+                    output_dir=processed_dir,
+                    fabric_width_cm=params.fabric_width_cm,
+                    fabric_height_cm=params.fabric_height_cm,
                 )
 
-                blended = blend_heatmap_on_original(
-                    original,
-                    inference["heatmap"],
-                    alpha=0.45,
-                    anomaly_map=inference["anomaly_map"],
-                )
-                save_bgr_image(processed_dir / blended_name, blended)
-
-                np.save(processed_dir / anomaly_map_name, inference["anomaly_map"])
-
-                four_point_score, decision, defects = compute_four_point_score(
-                    inference["anomaly_map"],
-                    fabric_width_cm=fabric_width_cm,
-                    fabric_height_cm=fabric_height_cm,
-                    anomaly_mask=anomaly_mask,
-                )
-
-                bbox_visual = draw_defect_bounding_boxes(original, defects)
-                save_bgr_image(processed_dir / bbox_name, bbox_visual)
-
-                total_area_cm2 = (
-                    float(fabric_width_cm * fabric_height_cm)
-                    if fabric_width_cm is not None and fabric_height_cm is not None
-                    else None
-                )
-
+                repo = InspectionRepository()
                 record = InspectionRecord(
                     source_filename=source_filename,
                     result_id=result_id,
@@ -228,43 +155,42 @@ def inspection():
                     anomaly_score=inference["anomaly_score"],
                     anomaly_class=inference["anomaly_class"],
                     anomaly_confidence=inference["anomaly_confidence"],
-                    four_point_score=four_point_score,
-                    decision=decision,
+                    four_point_score=processing_result["four_point_score"],
+                    decision=processing_result["decision"],
                 )
-                db.session.add(record)
-                db.session.commit()
+                repo.save(record)
 
                 result = {
                     "result_id": result_id,
                     "source_filename": source_filename,
-                    "measurement_mode": measurement_mode,
+                    "measurement_mode": params.measurement_mode,
                     "fabric_type": inference["fabric_type"],
                     "fabric_confidence": inference["fabric_confidence"],
                     "pattern_type": inference.get("pattern_type", "plain"),
                     "pattern_confidence": inference.get("pattern_confidence", 0.5),
-                    "pattern_mode": pattern_mode,
-                    "fabric_override": fabric_override,
-                    "support_shots": support_shots if pattern_mode == "unknown" else None,
+                    "pattern_mode": params.pattern_mode,
+                    "fabric_override": params.fabric_override,
+                    "support_shots": params.support_shots if params.pattern_mode == "unknown" else None,
                     "anomaly_route": inference.get("anomaly_route", f"{inference['fabric_type']}_fallback"),
                     "anomaly_score": inference["anomaly_score"],
                     "anomaly_class": inference["anomaly_class"],
                     "anomaly_confidence": inference["anomaly_confidence"],
-                    "four_point_score": four_point_score,
-                    "decision": decision,
-                    "defects": defects,
-                    "fabric_width_cm": fabric_width_cm,
-                    "fabric_height_cm": fabric_height_cm,
-                    "fabric_total_area_cm2": total_area_cm2,
+                    "four_point_score": processing_result["four_point_score"],
+                    "decision": processing_result["decision"],
+                    "defects": processing_result["defects"],
+                    "fabric_width_cm": params.fabric_width_cm,
+                    "fabric_height_cm": params.fabric_height_cm,
+                    "fabric_total_area_cm2": processing_result["total_area_cm2"],
                     "default_alpha": 0.45,
                     "heatmap_shape": list(inference["anomaly_map"].shape),
                     "urls": {
-                        "original": url_for("main.result_file", filename=original_name),
+                        "original": url_for("main.result_file", filename=processing_result["original_name"]),
                         "preprocessed": url_for(
-                            "main.result_file", filename=preprocessed_name
+                            "main.result_file", filename=processing_result["preprocessed_name"]
                         ),
-                        "heatmap": url_for("main.result_file", filename=heatmap_name),
-                        "bbox": url_for("main.result_file", filename=bbox_name),
-                        "blended": url_for("main.result_file", filename=blended_name),
+                        "heatmap": url_for("main.result_file", filename=processing_result["heatmap_name"]),
+                        "bbox": url_for("main.result_file", filename=processing_result["bbox_name"]),
+                        "blended": url_for("main.result_file", filename=processing_result["blended_name"]),
                     },
                 }
                 flash("Inspection complete.", "success")
@@ -272,7 +198,7 @@ def inspection():
                 current_app.logger.exception("Inspection failed: %s", exc)
                 flash(f"Inspection failed: {exc}", "danger")
 
-    recent_runs = InspectionRecord.query.order_by(InspectionRecord.id.desc()).limit(8).all()
+    recent_runs = InspectionRepository().find_recent(limit=8)
 
     return render_template(
         "inspection.html",

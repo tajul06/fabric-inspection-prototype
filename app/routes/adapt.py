@@ -5,6 +5,7 @@ import numpy as np
 from flask import Blueprint, current_app, flash, render_template, request
 from werkzeug.utils import secure_filename
 
+from ..adapters import MLModelManagerAdapter
 from ..models import AdaptationRun, db
 from ..ml_models import MLModelManager
 from ..utils import allowed_file, apply_clahe_only, read_bgr_image
@@ -63,10 +64,10 @@ def _resolve_support_root(
     return upload_root / "knitten anomaly classifier" / "support"
 
 
-def get_model_manager() -> MLModelManager:
+def get_model_manager() -> MLModelManagerAdapter:
     manager = current_app.extensions.get("ml_model_manager")
     if manager is None:
-        manager = MLModelManager(Path(current_app.config["MODEL_DIR"]))
+        manager = MLModelManagerAdapter(MLModelManager(Path(current_app.config["MODEL_DIR"])))
         current_app.extensions["ml_model_manager"] = manager
     return manager
 

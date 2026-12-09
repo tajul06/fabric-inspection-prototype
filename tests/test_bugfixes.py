@@ -7,6 +7,7 @@ import numpy as np
 import torch
 from torchvision.models import resnet18
 
+from app.adapters import MLModelManagerAdapter
 from app.ml_models import KnittedProtoAnomalyClassifier, MLModelManager
 from app.models import InspectionRecord
 
@@ -58,7 +59,7 @@ def test_adapt_winclip_passes_pattern_mode_unknown(client, monkeypatch):
             "heatmap": np.zeros((32, 32, 3), dtype=np.uint8),
         }
 
-    monkeypatch.setattr(MLModelManager, "inspect", fake_inspect)
+    monkeypatch.setattr(MLModelManagerAdapter, "inspect", fake_inspect)
 
     response = client.post(
         "/adapt/",
