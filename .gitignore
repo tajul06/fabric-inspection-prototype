@@ -91,6 +91,7 @@ test image/
 build/
 dist/
 *.spec
+!main.spec
 
 # OS
 .DS_Store
