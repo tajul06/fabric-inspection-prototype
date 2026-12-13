@@ -13,6 +13,7 @@ if errorlevel 1 exit /b %errorlevel%
 if errorlevel 1 exit /b %errorlevel%
 
 if not exist dist\models\onnx mkdir dist\models\onnx
+if not exist dist\models\banks mkdir dist\models\banks
 if not exist dist\models\cache mkdir dist\models\cache
 if not exist dist\models\support mkdir dist\models\support
 

@@ -6,13 +6,14 @@ if not exist .venv (
     if errorlevel 1 exit /b %errorlevel%
 )
 
-uv pip install --python .venv\Scripts\python.exe -r requirement_cpu1.txt pyinstaller==6.14.1
+uv pip install --python .venv\Scripts\python.exe -r requirements.txt pyinstaller==6.14.1
 if errorlevel 1 exit /b %errorlevel%
 
 .venv\Scripts\pyinstaller.exe --clean --noconfirm main.spec
 if errorlevel 1 exit /b %errorlevel%
 
 if not exist dist\models\onnx mkdir dist\models\onnx
+if not exist dist\models\banks mkdir dist\models\banks
 if not exist dist\models\cache mkdir dist\models\cache
 if not exist dist\models\support mkdir dist\models\support
 
