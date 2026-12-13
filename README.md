@@ -25,7 +25,21 @@ End-to-end inspection pipeline:
 - **Per-Box ProtoNet Classification:** Each detected bounding box (18% crop padding) is classified by `OnnxProtoClassifier` into `detected_classes[]` with confidence overlays.
 - **Fabric Profile Sensitivity Presets:** Built-in `Strict` (`0.40/0.45`), `Balanced` (`0.50/0.55`), and `Lenient` (`0.65/0.70`) presets plus PIN-gated custom `FabricProfile` rules and ASTM D5430 4-point grading (`0 → PASS`, `1–3 → HOLD`, `>= 4 → REJECT`).
 
-<img width="1024" height="1024" alt="figure_3_1_system_architecture" src="https://github.com/user-attachments/assets/dc8a8f9b-bb1c-42bb-981c-dd81c179a317" />
+```mermaid
+flowchart TD
+    A["Input: Image Upload or CameraWorker (MJPEG / Auto-Stride)"] --> B["CLAHE Preprocessing (app/utils.py)"]
+    B --> C["Fabric Classifier (fabric_classifier.onnx) + RollLockStore"]
+    C -->|"Known Pattern (Auto)"| D["Pattern Classifier (pattern_woven / pattern_knitted.onnx)"]
+    C -->|"Unknown Pattern"| E["WinClipFewShotRunner (3/5/10 Normal Shots)"]
+    D --> F["SharedPatchCoreRunner (patchcore_backbone_wrn50.onnx -> 1024x1536)"]
+    F --> G["9-NN Scoring vs. float16 .npz Bank (models/banks/)"]
+    E --> H["Two-Stage Hysteresis Mask + Flood Guard"]
+    G --> H
+    H --> I["Per-Box Crop (18% Pad) -> OnnxProtoClassifier + SupportLibraryManager"]
+    I --> J["ASTM D5430 4-Point Grading (PASS 0 / HOLD 1-3 / REJECT >= 4)"]
+    P["FabricProfile Presets (Strict / Balanced / Lenient)"] --> J
+    J --> K["SQLite (data/fabric_inspection.db) + processed/ + Offline ISA-101 HMI"]
+```
 
 ### Project Structure
 
