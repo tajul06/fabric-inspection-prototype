@@ -199,13 +199,6 @@ build_cuda.bat  # -> dist/main.exe (CUDA)
 
 ## Latency Benchmark
 
-### Clean vs. Multi-Fault Summary
-
-| Scenario | Bank Load (Cold / Warm ms) | Mean (ms) | p50 (ms) | p95 (ms) | Stride Budget (1275 ms) |
-|---|---|---:|---:|---:|---|
-| Clean Frame | _TBD / TBD_ | _TBD_ | _TBD_ | _TBD_ | _PASS / OVER BUDGET_ |
-| Multi-Fault Frame | _TBD / TBD_ | _TBD_ | _TBD_ | _TBD_ | _PASS / OVER BUDGET_ |
-
 ### Stage-by-Stage Baseline (`woven_plain`, CPU)
 
 Measured on CPU with `SharedPatchCoreRunner` (`models/onnx/patchcore_backbone_wrn50.onnx` + `float16` `.npz` memory bank) across `test image/` (`woven_plain`, 5 warmup + 30 measured runs, `boxes/frame = 1`):
