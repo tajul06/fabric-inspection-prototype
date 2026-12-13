@@ -65,25 +65,23 @@ fabric-inspection-prototype/
 │       ├── js/admin.js          # PIN-gated profile CRUD, presets, support library
 │       └── vendor/              # Offline vendored JS assets (zero external CDNs)
 ├── models/
-│   ├── onnx/                    # Shared WRN50 backbone, classifiers, proto backbones
-│   ├── banks/                   # Extracted float16 .npz memory banks + calibration stats
-│   ├── support/                 # User-added HITL support crops (woven/ and knitted/)
-│   ├── models/                  # Nested per-pattern PatchCore .ckpt folders
-│   └── cache/                   # Offline HF/Torch/timm hub cache
+│   ├── onnx/                    # Class label JSONs (weights/models gitignored)
+│   └── banks/                   # Extracted float16 .npz memory banks (gitignored)
+├── samples/                     # Optional sample images
 ├── scripts/
+│   ├── benchmark_latency.py     # Stage-by-stage latency & FPS profiler
 │   ├── export_anomalib_wrn50_backbone.py # Export shared wide_resnet50_2 ONNX backbone
 │   ├── extract_ckpt_banks.py    # Recursive .ckpt / .onnx -> float16 .npz bank extractor
-│   ├── benchmark_latency.py     # Stage-by-stage latency & FPS profiler
 │   └── warm_winclip_cache.py    # Pre-populate WinCLIP cache for offline deployment
 ├── tests/                       # Pytest suite (unit, API, HMI, ONNX, benchmark)
-├── uploads/                     # Temporary upload storage
-├── processed/                   # Generated results (anomaly maps, heatmaps, blended, bbox)
-├── run.py                       # Waitress production entry point (0.0.0.0:5000)
-├── main.spec                    # PyInstaller spec for executable building
+├── .github/workflows/ci.yml     # GitHub Actions CI (pytest + Docker build)
+├── .dockerignore                # Docker build context exclusions
+├── Dockerfile                   # python:3.11-slim container image
+├── docker-compose.yml           # Local service + persistent volumes (./processed, ./data)
+├── run.py                       # Waitress production entry point (0.0.0.0:$PORT)
 ├── build_cpu.bat                # Build script for CPU executables
 ├── build_cuda.bat               # Build script for CUDA executables
-├── requirement_cpu1.txt         # CPU dependencies (uv)
-└── fabric_inspection.db         # SQLite database (results, profiles, adaptation runs)
+└── requirements.txt             # CPU runtime dependencies
 ```
 
 ### Data Flow
