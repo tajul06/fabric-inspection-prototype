@@ -14,14 +14,16 @@ def get_base_dir() -> Path:
 
 def configure_offline_env(base_dir: Path) -> None:
     """Pin ML hub caches under models/cache and enable offline mode unless warming up."""
-    cache_dir = str(Path(base_dir) / "models" / "cache")
-    os.environ["HF_HOME"] = cache_dir
-    os.environ["TORCH_HOME"] = cache_dir
-    os.environ["TIMM_CACHE_DIR"] = cache_dir
+    cache_path = Path(base_dir) / "models" / "cache"
+    cache_path.mkdir(parents=True, exist_ok=True)
+    cache_dir = str(cache_path)
+    os.environ.setdefault("HF_HOME", cache_dir)
+    os.environ.setdefault("TORCH_HOME", cache_dir)
+    os.environ.setdefault("TIMM_CACHE_DIR", cache_dir)
 
     if os.getenv("ONLINE_CACHE_WARMUP") != "1":
-        os.environ["HF_HUB_OFFLINE"] = "1"
-        os.environ["TRANSFORMERS_OFFLINE"] = "1"
+        os.environ.setdefault("HF_HUB_OFFLINE", "1")
+        os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 
 
 configure_offline_env(get_base_dir())

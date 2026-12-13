@@ -71,9 +71,47 @@
             <td class="mono">${Number(p.pixel_threshold).toFixed(3)}</td>
             <td class="mono">${Number(p.min_component_area).toFixed(4)}</td>
             <td><span class="badge ${p.active ? "badge-pass" : ""}">${p.active ? "ACTIVE" : "INACTIVE"}</span></td>
+            <td><button type="button" class="hmi-btn btn-delete-profile" data-profile-id="${p.id}">Delete</button></td>
           </tr>`;
         })
         .join("");
+
+      const selectProfile = $("select-profile");
+      if (selectProfile) {
+        const currentVal = selectProfile.value;
+        const presetOptions = Array.from(selectProfile.options).filter((opt) =>
+          String(opt.value).startsWith("preset:")
+        );
+        selectProfile.innerHTML = "";
+        presetOptions.forEach((opt) => selectProfile.appendChild(opt));
+        profiles.forEach((p) => {
+          const opt = document.createElement("option");
+          opt.value = String(p.id);
+          opt.textContent = p.name;
+          selectProfile.appendChild(opt);
+        });
+        if (Array.from(selectProfile.options).some((opt) => opt.value === currentVal)) {
+          selectProfile.value = currentVal;
+        } else {
+          selectProfile.value = "preset:balanced";
+        }
+      }
+
+      tbody.querySelectorAll(".btn-delete-profile").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = btn.getAttribute("data-profile-id");
+          if (!id) return;
+          try {
+            const res = await fetch(`/api/profiles/${encodeURIComponent(id)}`, { method: "DELETE" });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || "Failed to delete profile");
+            await loadProfiles();
+            if (typeof HMI.showToast === "function") HMI.showToast("Profile deleted.", "info");
+          } catch (err) {
+            if (typeof HMI.showToast === "function") HMI.showToast(err.message || "Delete profile failed", "error");
+          }
+        });
+      });
     } catch (err) {
       if (typeof HMI.showToast === "function") {
         HMI.showToast(err.message || "Failed to load profiles", "error");
@@ -137,8 +175,8 @@
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || "Failed to create profile");
           createProfileForm.reset();
-          $("prof-img-thresh").value = "0.995";
-          $("prof-pix-thresh").value = "0.996";
+          $("prof-img-thresh").value = "0.50";
+          $("prof-pix-thresh").value = "0.55";
           $("prof-min-area").value = "0.001";
           await loadProfiles();
           if (typeof HMI.showToast === "function") HMI.showToast("Fabric profile created.", "info");
@@ -147,6 +185,15 @@
         }
       });
     }
+
+    document.querySelectorAll(".btn-threshold-preset").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const imgT = btn.getAttribute("data-image-threshold");
+        const pixT = btn.getAttribute("data-pixel-threshold");
+        if (imgT && $("prof-img-thresh")) $("prof-img-thresh").value = imgT;
+        if (pixT && $("prof-pix-thresh")) $("prof-pix-thresh").value = pixT;
+      });
+    });
 
     const supportForm = $("form-admin-support-add");
     if (supportForm) {

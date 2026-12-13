@@ -29,6 +29,12 @@ class InspectionOutput:
             return getattr(self, key)
         raise KeyError(key)
 
+    def __setitem__(self, key: str, value: Any) -> None:
+        if hasattr(self, key):
+            setattr(self, key, value)
+            return
+        raise KeyError(key)
+
     def __contains__(self, key: object) -> bool:
         return isinstance(key, str) and hasattr(self, key)
 

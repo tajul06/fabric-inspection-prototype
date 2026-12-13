@@ -1,0 +1,16 @@
+{
+  "backbone": "resnet50",
+  "embedding_dim": 2048,
+  "image_size": 224,
+  "class_names": [
+    "Hole",
+    "Niddle Mark",
+    "Oil Spot",
+    "Yarn Missing"
+  ],
+  "excluded_classes": [
+    "Contamination",
+    "Set Up"
+  ],
+  "unknown_similarity_threshold": 0.45
+}

@@ -45,9 +45,11 @@ class WinClipDetector:
         self,
         fabric_type: str,
         winclip_model: Any | None = None,
+        load_error: str | None = None,
     ) -> None:
         self.fabric_type = _canonical_fabric_label(fabric_type)
         self.winclip_model = winclip_model
+        self.load_error = load_error
 
     @classmethod
     def from_manager(cls, manager: Any, fabric_type: str) -> "WinClipDetector":
@@ -75,6 +77,7 @@ class WinClipDetector:
         return cls(
             fabric_type=normalized_fabric,
             winclip_model=winclip_model,
+            load_error=getattr(manager, "_winclip_load_error", None),
         )
 
     def detect_anomaly(
@@ -116,7 +119,7 @@ class WinClipDetector:
         """
         runner = self.winclip_model
         if runner is None:
-            raise ValueError(f"WinCLIP model not available for {fabric_type}.")
+            raise ValueError(self.load_error or f"WinCLIP model not available for {fabric_type}.")
         if len(support_images) < k_shot:
             raise ValueError(f"WinCLIP requires {k_shot} support images.")
 

@@ -20,7 +20,7 @@ from app.models import FabricProfile, InspectionRecord, db
 from app.repositories import InspectionRepository
 from app.utils import (
     apply_clahe_only,
-    build_anomaly_mask,
+    build_hysteresis_mask,
     blend_heatmap_on_original,
     compute_four_point_score,
     draw_defect_bounding_boxes,
@@ -83,6 +83,8 @@ class InspectionRequest:
     support_shots: int
     fabric_width_cm: float | None
     fabric_height_cm: float | None
+    profile_id: int | None = None
+    profile_preset: str | None = None
     warnings: list[str] = field(default_factory=list)
 
 
@@ -152,6 +154,25 @@ def parse_inspection_request(request: Request) -> InspectionRequest:
             fabric_width_cm = None
             fabric_height_cm = None
 
+    # Optional FabricProfile ID or built-in preset parsing
+    profile_id: int | None = None
+    profile_preset: str | None = None
+    profile_raw = request.form.get("profile_id", "")
+    if profile_raw is not None and str(profile_raw).strip() != "":
+        raw_str = str(profile_raw).strip()
+        if raw_str.lower().startswith("preset:"):
+            profile_preset = raw_str.split(":", 1)[1].strip().lower()
+        else:
+            try:
+                profile_id = int(raw_str)
+            except (TypeError, ValueError):
+                warnings.append("Invalid profile_id ignored.")
+                profile_id = None
+
+    preset_raw = request.form.get("profile_preset")
+    if preset_raw is not None and str(preset_raw).strip() != "":
+        profile_preset = str(preset_raw).strip().lower()
+
     return InspectionRequest(
         measurement_mode=measurement_mode,
         pattern_mode=pattern_mode,
@@ -159,7 +180,67 @@ def parse_inspection_request(request: Request) -> InspectionRequest:
         support_shots=support_shots,
         fabric_width_cm=fabric_width_cm,
         fabric_height_cm=fabric_height_cm,
+        profile_id=profile_id,
+        profile_preset=profile_preset,
         warnings=warnings,
+    )
+
+
+BUILTIN_PROFILE_PRESETS: dict[str, tuple[float, float, float]] = {
+    "balanced": (0.50, 0.55, 0.001),
+    "strict": (0.40, 0.45, 0.001),
+    "lenient": (0.65, 0.70, 0.001),
+}
+
+
+def resolve_profile_thresholds(
+    profile_id: int | str | None,
+    *,
+    profile_preset: str | None = None,
+    default_image_threshold: float = 0.50,
+    default_mask_threshold: float = 0.55,
+    default_min_component_area: float = 0.001,
+) -> tuple[float, float, float, int | None]:
+    """Resolve (image_threshold, mask_threshold, min_component_area, active_profile_id) from DB, preset, or defaults."""
+    resolved_preset = (
+        profile_preset.strip().lower()
+        if isinstance(profile_preset, str) and profile_preset.strip()
+        else None
+    )
+    numeric_profile_id: int | None = None
+    if isinstance(profile_id, str):
+        raw = profile_id.strip()
+        if raw.lower().startswith("preset:"):
+            resolved_preset = raw.split(":", 1)[1].strip().lower()
+        elif raw.lower() in BUILTIN_PROFILE_PRESETS:
+            resolved_preset = raw.lower()
+        elif raw:
+            try:
+                numeric_profile_id = int(raw)
+            except ValueError:
+                numeric_profile_id = None
+    else:
+        numeric_profile_id = profile_id
+
+    if numeric_profile_id is not None:
+        profile = db.session.get(FabricProfile, numeric_profile_id)
+        if profile is not None:
+            return (
+                float(profile.image_threshold),
+                float(profile.pixel_threshold),
+                float(profile.min_component_area),
+                profile.id,
+            )
+
+    if resolved_preset and resolved_preset in BUILTIN_PROFILE_PRESETS:
+        img_t, pix_t, min_area = BUILTIN_PROFILE_PRESETS[resolved_preset]
+        return (float(img_t), float(pix_t), float(min_area), None)
+
+    return (
+        float(default_image_threshold),
+        float(default_mask_threshold),
+        float(default_min_component_area),
+        None,
     )
 
 
@@ -174,6 +255,8 @@ def process_inspection_result(
     mask_threshold: float = 0.60,
     min_component_area: float = 0.0,
     blend_alpha: float = 0.45,
+    image_threshold: float = 0.50,
+    model_manager: Any | None = None,
 ) -> dict[str, Any]:
     """Process inspection inference results and generate output files.
 
@@ -224,11 +307,10 @@ def process_inspection_result(
     save_bgr_image(output_dir / preprocessed_name, preprocessed_bgr)
     save_bgr_image(output_dir / heatmap_name, inference["heatmap"])
 
-    # Generate anomaly mask
-    anomaly_mask = build_anomaly_mask(
+    # Generate anomaly mask (two-stage hysteresis)
+    anomaly_mask = build_hysteresis_mask(
         inference["anomaly_map"],
         threshold=mask_threshold,
-        apply_morphology=True,
         as_uint8=True,
     )
 
@@ -255,7 +337,33 @@ def process_inspection_result(
         min_component_area=min_component_area,
     )
 
-    # Draw bounding boxes on defects
+    if model_manager is not None and hasattr(model_manager, "classify_defect_boxes") and defects:
+        defects = model_manager.classify_defect_boxes(
+            original_bgr,
+            defects,
+            fabric_type=str(inference.get("fabric_type", "woven")),
+        )
+
+    detected_classes: list[str] = []
+    classified_defects: list[dict[str, Any]] = []
+    for defect in defects:
+        d_cls = defect.get("defect_class")
+        if d_cls:
+            classified_defects.append(defect)
+            if str(d_cls) not in detected_classes:
+                detected_classes.append(str(d_cls))
+
+    if classified_defects:
+        best_defect = max(
+            classified_defects,
+            key=lambda d: (float(d.get("confidence", 0.0)), int(d.get("area", 0))),
+        )
+        inference["anomaly_class"] = str(best_defect["defect_class"])
+        inference["anomaly_confidence"] = float(
+            best_defect.get("confidence", inference.get("anomaly_confidence", 0.0))
+        )
+
+    # Draw bounding boxes on defects (after per-box classification)
     bbox_visual = draw_defect_bounding_boxes(original_bgr, defects)
     save_bgr_image(output_dir / bbox_name, bbox_visual)
 
@@ -266,6 +374,12 @@ def process_inspection_result(
         else None
     )
 
+    # Image-level defect decision
+    resolved_image_threshold = float(image_threshold)
+    anomaly_score = float(inference.get("anomaly_score", 0.0))
+    is_defect = bool(anomaly_score >= resolved_image_threshold)
+    frame_status = "DEFECT DETECTED" if (is_defect or four_point_score > 0) else "CLEAN"
+
     return {
         "original_path": output_dir / original_name,
         "preprocessed_path": output_dir / preprocessed_name,
@@ -273,9 +387,13 @@ def process_inspection_result(
         "bbox_path": output_dir / bbox_name,
         "blended_path": output_dir / blended_name,
         "anomaly_map_path": output_dir / anomaly_map_name,
+        "image_threshold": resolved_image_threshold,
+        "is_defect": is_defect,
+        "frame_status": frame_status,
         "four_point_score": four_point_score,
         "decision": decision,
         "defects": defects,
+        "detected_classes": detected_classes,
         "total_area_cm2": total_area_cm2,
         "original_name": original_name,
         "preprocessed_name": preprocessed_name,
@@ -318,6 +436,7 @@ def execute_inspection_array(
     roll_id: str | None = None,
     order_id: str | None = None,
     profile_id: int | None = None,
+    profile_preset: str | None = None,
     pattern_mode: str = "auto",
     fabric_override: str | None = None,
     measurement_mode: str = "auto_ratio",
@@ -327,16 +446,10 @@ def execute_inspection_array(
     winclip_support: list[np.ndarray] | None = None,
 ) -> dict[str, Any]:
     """Run full inspection pipeline on an in-memory BGR frame, persist DB record, and purge 0-pt pass frames."""
-    mask_threshold = 0.60
-    min_component_area = 0.0
-    active_profile_id: int | None = None
-
-    if profile_id is not None:
-        profile = db.session.get(FabricProfile, profile_id)
-        if profile is not None:
-            mask_threshold = float(profile.pixel_threshold)
-            min_component_area = float(profile.min_component_area)
-            active_profile_id = profile.id
+    image_threshold, mask_threshold, min_component_area, active_profile_id = resolve_profile_thresholds(
+        profile_id,
+        profile_preset=profile_preset,
+    )
 
     preprocessed = apply_clahe_only(original_bgr)
     inference = manager.inspect(
@@ -361,6 +474,8 @@ def execute_inspection_array(
         fabric_height_cm=fabric_height_cm,
         mask_threshold=mask_threshold,
         min_component_area=min_component_area,
+        image_threshold=image_threshold,
+        model_manager=manager,
     )
 
     cache_proto_crop(result_id, inference.get("proto_crop_bgr"))
@@ -436,6 +551,9 @@ def execute_inspection_array(
             or f"{inference['fabric_type']}_fallback"
         ),
         "anomaly_score": float(inference["anomaly_score"]),
+        "image_threshold": float(processing_result["image_threshold"]),
+        "is_defect": bool(processing_result["is_defect"]),
+        "frame_status": str(processing_result["frame_status"]),
         "anomaly_class": inference["anomaly_class"],
         "anomaly_confidence": float(inference["anomaly_confidence"]),
         "top_predictions": top_predictions,
@@ -443,6 +561,7 @@ def execute_inspection_array(
         "four_point_penalty": four_point_score,
         "decision": decision,
         "defects": processing_result["defects"],
+        "detected_classes": processing_result.get("detected_classes", []),
         "fabric_width_cm": fabric_width_cm,
         "fabric_height_cm": fabric_height_cm,
         "fabric_total_area_cm2": processing_result["total_area_cm2"],

@@ -37,8 +37,8 @@ class FabricProfile(db.Model):
     name = db.Column(db.String(80), unique=True, nullable=False)
     description = db.Column(db.String(255), nullable=True)
 
-    image_threshold = db.Column(db.Float, nullable=False, default=0.995)
-    pixel_threshold = db.Column(db.Float, nullable=False, default=0.996)
+    image_threshold = db.Column(db.Float, nullable=False, default=0.50)
+    pixel_threshold = db.Column(db.Float, nullable=False, default=0.55)
     min_component_area = db.Column(db.Float, nullable=False, default=0.001)
 
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)

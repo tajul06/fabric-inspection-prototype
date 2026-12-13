@@ -24,8 +24,8 @@ def profiles_home():
 
         description = request.form.get("description", "").strip()
         try:
-            image_threshold = float(request.form.get("image_threshold", "0.995"))
-            pixel_threshold = float(request.form.get("pixel_threshold", "0.996"))
+            image_threshold = float(request.form.get("image_threshold", "0.50"))
+            pixel_threshold = float(request.form.get("pixel_threshold", "0.55"))
             min_component_area = float(request.form.get("min_component_area", "0.001"))
         except ValueError:
             flash("Thresholds and minimum component area must be valid numbers.", "warning")
@@ -244,8 +244,8 @@ def create_profile_from_payload(payload: dict[str, Any]) -> tuple[dict[str, Any]
 
     description = str(payload.get("description") or "").strip()
     try:
-        image_threshold = float(payload.get("image_threshold", 0.995))
-        pixel_threshold = float(payload.get("pixel_threshold", 0.996))
+        image_threshold = float(payload.get("image_threshold", 0.50))
+        pixel_threshold = float(payload.get("pixel_threshold", 0.55))
         min_component_area = float(payload.get("min_component_area", 0.001))
     except (TypeError, ValueError):
         return {"error": "Thresholds and minimum component area must be valid numbers."}, 400
@@ -277,6 +277,18 @@ def create_profile_from_payload(payload: dict[str, Any]) -> tuple[dict[str, Any]
     db.session.add(profile)
     db.session.commit()
     return {"profile": _serialize_profile(profile)}, 201
+
+
+def delete_profile_by_id(profile_id: int) -> tuple[dict[str, Any], int]:
+    """Delete a FabricProfile and clear any InspectionRecord references to it."""
+    profile = db.session.get(FabricProfile, profile_id)
+    if profile is None:
+        return {"error": "Profile not found."}, 404
+
+    InspectionRecord.query.filter_by(profile_id=profile_id).update({"profile_id": None})
+    db.session.delete(profile)
+    db.session.commit()
+    return {"deleted": profile_id}, 200
 
 
 def verify_admin_pin(pin: str | None) -> bool:

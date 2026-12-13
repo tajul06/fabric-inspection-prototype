@@ -280,10 +280,12 @@
     const measurementMode = $("select-measurement").value;
     const supportShots = parseInt($("select-winclip-shots").value, 10) || 5;
 
+    const isPreset = profileRaw && profileRaw.startsWith("preset:");
     const meta = {
       roll_id: rollId || null,
       order_id: orderId || null,
-      profile_id: profileRaw ? parseInt(profileRaw, 10) : null,
+      profile_id: !isPreset && profileRaw ? parseInt(profileRaw, 10) : null,
+      profile_preset: isPreset ? profileRaw.slice(7) : null,
       pattern_mode: patternMode,
       fabric_override: fabricOverride,
       measurement_mode: measurementMode,
@@ -431,18 +433,32 @@
   function renderInspectionResult(data) {
     state.currentResult = data;
 
-    // Decision banner
+    // Decision banner: frame-level defect status + roll-level ASTM D5430 status
     const banner = $("decision-banner");
     const decision = String(data.decision || "PASS").toUpperCase();
-    banner.classList.remove("is-pass", "is-hold", "is-reject");
-    if (decision === "PASS") banner.classList.add("is-pass");
-    else if (decision === "HOLD") banner.classList.add("is-hold");
-    else banner.classList.add("is-reject");
-
-    $("decision-label").textContent = decision;
-    $("decision-route").textContent = `Route: ${data.anomaly_route || "--"}`;
     const pts = Number(data.four_point_score || 0);
+    const frameDefect = Boolean(data.is_defect) || pts > 0;
+    const frameLabel = frameDefect ? "DEFECT DETECTED" : "CLEAN";
+
+    banner.classList.remove("is-pass", "is-hold", "is-reject");
+    if (!frameDefect && decision === "PASS") {
+      banner.classList.add("is-pass");
+    } else if (decision === "REJECT" || (frameDefect && pts >= 4)) {
+      banner.classList.add("is-reject");
+    } else {
+      banner.classList.add("is-hold");
+    }
+
+    $("decision-label").textContent = frameLabel;
+    $("decision-route").textContent = `Route: ${data.anomaly_route || "--"}`;
     $("decision-points").textContent = `${pts} pts`;
+
+    const rollBadge = $("decision-roll-badge");
+    if (rollBadge) {
+      rollBadge.textContent = `ROLL: ${decision}`;
+      rollBadge.className =
+        "badge " + (decision === "PASS" ? "badge-pass" : decision === "HOLD" ? "badge-hold" : "badge-reject");
+    }
 
     state.rollFourPointTotal += pts;
     $("status-4pt").textContent = String(state.rollFourPointTotal);
@@ -451,7 +467,10 @@
     $("metric-score").textContent = Number(data.anomaly_score || 0).toFixed(4);
     $("metric-fabric").textContent = `${data.fabric_type || "--"} (${Math.round((data.fabric_confidence || 0) * 100)}%)`;
     $("metric-pattern").textContent = `${data.pattern_type || "--"}`;
-    $("metric-defect").textContent = data.anomaly_class || "normal";
+    const detectedClasses = Array.isArray(data.detected_classes) && data.detected_classes.length
+      ? data.detected_classes.join(", ")
+      : (data.anomaly_class || "normal");
+    $("metric-defect").textContent = detectedClasses;
     const conf = Number(data.anomaly_confidence || 0);
     $("metric-confidence").textContent = `${(conf * 100).toFixed(1)}%`;
     const defectCount = Array.isArray(data.defects) ? data.defects.length : 0;
@@ -491,6 +510,7 @@
       cls: data.anomaly_class || "normal",
       score: Number(data.anomaly_score || 0).toFixed(3),
       pts: pts,
+      frameDefect: frameDefect,
       decision: decision,
     });
     if (state.recentCaptures.length > 8) state.recentCaptures.pop();
@@ -501,19 +521,22 @@
     const tbody = $("recent-captures-body");
     $("recent-captures-count").textContent = String(state.recentCaptures.length);
     if (state.recentCaptures.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--text-muted);">No captures yet.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-muted);">No captures yet.</td></tr>';
       return;
     }
     tbody.innerHTML = state.recentCaptures
       .map((row) => {
         const badgeCls =
           row.decision === "PASS" ? "badge-pass" : row.decision === "HOLD" ? "badge-hold" : "badge-reject";
+        const frameCls = row.frameDefect ? (row.pts >= 4 ? "badge-reject" : "badge-hold") : "badge-pass";
+        const frameText = row.frameDefect ? "DEFECT DETECTED" : "CLEAN";
         return `<tr>
           <td class="mono">${escapeHtml(row.roll)}</td>
           <td class="mono">${escapeHtml(row.cls)}</td>
           <td class="mono">${row.score}</td>
           <td class="mono">${row.pts}</td>
-          <td><span class="badge ${badgeCls}">${row.decision}</span></td>
+          <td><span class="badge ${frameCls}">${frameText}</span></td>
+          <td><span class="badge ${badgeCls}">ROLL: ${row.decision}</span></td>
         </tr>`;
       })
       .join("");

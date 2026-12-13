@@ -1,0 +1,13 @@
+{
+  "fabric_type": "woven",
+  "backbone": "resnet50",
+  "embedding_dim": 2048,
+  "image_size": 224,
+  "class_names": [
+    "foreign_thread_or_lint",
+    "hole_or_tear",
+    "stain_or_color_stripe",
+    "thread_defect"
+  ],
+  "unknown_similarity_threshold": 0.45
+}

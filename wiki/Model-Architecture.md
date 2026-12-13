@@ -308,18 +308,21 @@ ImageNet Pre-trained Models
 | Fabric Classifier | ResNet50 | 25.5M | 256×256×3 | 2 classes |
 | Pattern Classifier (Woven) | EfficientNet-B3 | 10.8M | 224×224×3 | N patterns |
 | Pattern Classifier (Knitted) | EfficientNet-B3 | 10.8M | 224×224×3 | N patterns |
-| PatchCore | ResNet18/50 | 11.2M/25.5M | Variable | Anomaly map |
+| PatchCore (Shared ONNX + `.npz`) | `wide_resnet50_2` (`layer2`+`layer3`) | 94.8 MB ONNX + `float16` banks | 256×256×3 | `(1024, 1536)` patches → 9-NN anomaly map |
 | WinCLIP | ViT-B/32 | 88M | 224×224×3 | Similarity score |
 
 ---
 
 ## Performance Characteristics
 
-### Inference Speed (GPU: RTX 3090)
-- Fabric Classification: ~50ms
-- Pattern Classification: ~100ms
-- Anomaly Detection: ~200ms
-- Total (including I/O): ~400-500ms per image
+### Measured Inference Latency (CPU, Shared ONNX + `.npz` Bank)
+Benchmarked via `scripts/benchmark_latency.py` across `test image/` (`woven_plain`, 5 warmup + 30 measured runs, `boxes/frame = 1`):
+- Bank Load: `99.33 ms` cold / `0.00 ms` warm (cached)
+- Backbone ONNX Extraction: `73.37 ms` mean (`81.53 ms` p95)
+- 9-NN Scoring + Map Generation: `229.91 ms` mean (`288.58 ms` p95)
+- Hysteresis + 4-Point Scoring: `1.64 ms` mean (`1.97 ms` p95)
+- Per-Box ProtoNet Classification: `31.13 ms` mean (`59.38 ms` p95)
+- **Total Pipeline:** `336.04 ms` mean / `328.59 ms` p50 / `400.02 ms` p95 (`2.98 FPS`) — **PASS** vs `1275.00 ms` Auto-Stride budget
 
 ### Memory Usage
 - Model loading: ~2GB
@@ -349,4 +352,4 @@ ImageNet Pre-trained Models
 
 ---
 
-**Last Updated**: May 2026
+**Last Updated**: December 2026

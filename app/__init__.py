@@ -4,7 +4,7 @@ from flask import Flask
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from .config import Config
+from .config import Config, configure_offline_cache_env
 from .models import db
 from .routes import register_blueprints
 
@@ -51,6 +51,8 @@ def create_app(config_class: type[Config] = Config) -> Flask:
     Path(app.config["UPLOAD_FOLDER"]).mkdir(parents=True, exist_ok=True)
     Path(app.config["PROCESSED_FOLDER"]).mkdir(parents=True, exist_ok=True)
     Path(app.config["MODEL_DIR"]).mkdir(parents=True, exist_ok=True)
+    cache_dir = app.config.get("CACHE_DIR") or (Path(app.config["MODEL_DIR"]) / "cache")
+    configure_offline_cache_env(cache_dir)
 
     db.init_app(app)
     register_blueprints(app)

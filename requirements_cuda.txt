@@ -14,5 +14,6 @@ scikit-learn==1.6.1
 python-dotenv==1.1.0
 faiss-gpu-cu12==1.11.0
 onnxruntime==1.32.0
+open-clip-torch==2.24.0
 waitress==3.0.2
 PyInstaller==6.14.1

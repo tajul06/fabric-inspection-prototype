@@ -10,6 +10,23 @@ def resolve_base_dir() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def configure_offline_cache_env(cache_dir: Path | str) -> Path:
+    """Create the local ML hub cache directory and configure offline env defaults."""
+    resolved_cache = Path(cache_dir)
+    resolved_cache.mkdir(parents=True, exist_ok=True)
+    cache_str = str(resolved_cache)
+
+    os.environ.setdefault("HF_HOME", cache_str)
+    os.environ.setdefault("TORCH_HOME", cache_str)
+    os.environ.setdefault("TIMM_CACHE_DIR", cache_str)
+
+    if os.getenv("ONLINE_CACHE_WARMUP") != "1":
+        os.environ.setdefault("HF_HUB_OFFLINE", "1")
+        os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+
+    return resolved_cache
+
+
 class Config:
     BASE_DIR = resolve_base_dir()
 

@@ -76,6 +76,56 @@ def build_anomaly_mask(
     return defect_mask
 
 
+def build_hysteresis_mask(
+    anomaly_map: np.ndarray,
+    threshold: float = 0.60,
+    as_uint8: bool = True,
+) -> np.ndarray:
+    """Two-stage hysteresis thresholding preserving thin defects anchored to strong peaks."""
+    arr = np.asarray(anomaly_map, dtype=np.float32)
+    if arr.size == 0:
+        return np.zeros_like(arr, dtype=np.uint8)
+
+    min_v = float(np.min(arr))
+    max_v = float(np.max(arr))
+    work_map = arr if (min_v >= 0.0 and max_v <= 1.0) else normalize_map(arr)
+
+    strong_thresh = float(np.clip(threshold, 0.05, 0.98))
+    weak_thresh = max(0.25, strong_thresh * 0.65)
+
+    strong_mask = work_map >= strong_thresh
+    if not np.any(strong_mask):
+        return np.zeros(work_map.shape, dtype=np.uint8)
+
+    weak_mask = (work_map >= weak_thresh).astype(np.uint8)
+    _, labels = cv2.connectedComponents(weak_mask, connectivity=8)
+    overlapping_ids = np.unique(labels[strong_mask])
+    overlapping_ids = overlapping_ids[overlapping_ids > 0]
+
+    total_pixels = max(1, work_map.size)
+    defect_mask = np.zeros(work_map.shape, dtype=np.uint8)
+    for comp_id in overlapping_ids:
+        comp_mask = labels == comp_id
+        weak_area = int(np.sum(comp_mask))
+        strong_in_comp = strong_mask & comp_mask
+        strong_area = int(np.sum(strong_in_comp))
+
+        # Flood guard: if a weak component floods across background (>20% of frame
+        # and >2x strong seed, or >5% of frame and >3x strong seed), keep only strong pixels.
+        is_flooded = (
+            (weak_area > 0.20 * total_pixels and weak_area > 2.0 * strong_area)
+            or (weak_area > 0.05 * total_pixels and weak_area > 3.0 * strong_area)
+        )
+        if is_flooded:
+            defect_mask[strong_in_comp] = 1
+        else:
+            defect_mask[comp_mask] = 1
+
+    if as_uint8:
+        return (defect_mask * 255).astype(np.uint8)
+    return defect_mask
+
+
 def blend_heatmap_on_original(
     original_bgr: np.ndarray,
     heatmap_bgr: np.ndarray,
@@ -137,9 +187,17 @@ def draw_defect_bounding_boxes(
         x, y, width, height = [int(v) for v in bbox]
         cv2.rectangle(canvas, (x, y), (x + width, y + height), (0, 255, 255), 2)
 
-        severity = str(defect.get("severity", "defect")).upper()
-        points = int(defect.get("points", 0))
-        label = f"{severity} P{points}"
+        defect_class = defect.get("defect_class")
+        if defect_class:
+            conf = defect.get("confidence")
+            if conf is not None:
+                label = f"{defect_class} {int(round(float(conf) * 100))}%"
+            else:
+                label = str(defect_class)
+        else:
+            severity = str(defect.get("severity", "defect")).upper()
+            points = int(defect.get("points", 0))
+            label = f"{severity} P{points}"
         label_y = max(16, y - 8)
         cv2.putText(
             canvas,
@@ -179,10 +237,9 @@ def compute_four_point_score(
 ) -> tuple[int, str, list[dict[str, Any]]]:
     h, w = anomaly_map.shape[:2]
     if anomaly_mask is None:
-        binary = build_anomaly_mask(
+        binary = build_hysteresis_mask(
             anomaly_map,
             threshold=mask_threshold,
-            apply_morphology=True,
             as_uint8=False,
         )
     else:
@@ -241,9 +298,9 @@ def compute_four_point_score(
             }
         )
 
-    if total_points <= 4:
+    if total_points == 0:
         decision = "PASS"
-    elif total_points <= 8:
+    elif total_points <= 3:
         decision = "HOLD"
     else:
         decision = "REJECT"

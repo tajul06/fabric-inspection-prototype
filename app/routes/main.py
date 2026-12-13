@@ -87,7 +87,11 @@ def result_file(filename: str):
 @main_bp.route("/", methods=["GET", "POST"])
 def inspection():
     """Main inspection route - orchestrates form parsing, ML inference, and result processing."""
-    from app.routes.inspection_helpers import parse_inspection_request, process_inspection_result
+    from app.routes.inspection_helpers import (
+        parse_inspection_request,
+        process_inspection_result,
+        resolve_profile_thresholds,
+    )
     from app.repositories import InspectionRepository
 
     result = None
@@ -142,6 +146,13 @@ def inspection():
                     winclip_shots=params.support_shots,
                 )
 
+                image_threshold, mask_threshold, min_component_area, active_profile_id = (
+                    resolve_profile_thresholds(
+                        params.profile_id,
+                        profile_preset=params.profile_preset,
+                    )
+                )
+
                 result_id = uuid.uuid4().hex
                 processed_dir = Path(current_app.config["PROCESSED_FOLDER"])
                 processing_result = process_inspection_result(
@@ -152,6 +163,10 @@ def inspection():
                     output_dir=processed_dir,
                     fabric_width_cm=params.fabric_width_cm,
                     fabric_height_cm=params.fabric_height_cm,
+                    mask_threshold=mask_threshold,
+                    min_component_area=min_component_area,
+                    image_threshold=image_threshold,
+                    model_manager=manager,
                 )
 
                 repo = InspectionRepository()
@@ -165,6 +180,7 @@ def inspection():
                     anomaly_confidence=inference["anomaly_confidence"],
                     four_point_score=processing_result["four_point_score"],
                     decision=processing_result["decision"],
+                    profile_id=active_profile_id,
                 )
                 repo.save(record)
 
@@ -181,11 +197,14 @@ def inspection():
                     "support_shots": params.support_shots if params.pattern_mode == "unknown" else None,
                     "anomaly_route": inference.get("anomaly_route", f"{inference['fabric_type']}_fallback"),
                     "anomaly_score": inference["anomaly_score"],
+                    "image_threshold": processing_result["image_threshold"],
+                    "is_defect": processing_result["is_defect"],
                     "anomaly_class": inference["anomaly_class"],
                     "anomaly_confidence": inference["anomaly_confidence"],
                     "four_point_score": processing_result["four_point_score"],
                     "decision": processing_result["decision"],
                     "defects": processing_result["defects"],
+                    "detected_classes": processing_result.get("detected_classes", []),
                     "fabric_width_cm": params.fabric_width_cm,
                     "fabric_height_cm": params.fabric_height_cm,
                     "fabric_total_area_cm2": processing_result["total_area_cm2"],
@@ -453,11 +472,21 @@ def _extract_async_metadata(source: Mapping[str, Any]) -> dict[str, Any]:
     order_id_raw = str(source.get("order_id") or "").strip()
     profile_raw = source.get("profile_id")
     profile_id: int | None = None
+    profile_preset_raw = source.get("profile_preset")
+    profile_preset: str | None = (
+        str(profile_preset_raw).strip().lower()
+        if profile_preset_raw is not None and str(profile_preset_raw).strip() != ""
+        else None
+    )
     if profile_raw is not None and str(profile_raw).strip() != "":
-        try:
-            profile_id = int(str(profile_raw).strip())
-        except (TypeError, ValueError) as exc:
-            raise ValueError("profile_id must be an integer.") from exc
+        raw_str = str(profile_raw).strip()
+        if raw_str.lower().startswith("preset:"):
+            profile_preset = raw_str.split(":", 1)[1].strip().lower()
+        else:
+            try:
+                profile_id = int(raw_str)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("profile_id must be an integer.") from exc
 
     pattern_mode = str(source.get("pattern_mode") or "auto").strip().lower()
     if pattern_mode not in {"auto", "unknown"}:
@@ -493,6 +522,7 @@ def _extract_async_metadata(source: Mapping[str, Any]) -> dict[str, Any]:
         "roll_id": roll_id_raw or None,
         "order_id": order_id_raw or None,
         "profile_id": profile_id,
+        "profile_preset": profile_preset,
         "pattern_mode": pattern_mode,
         "measurement_mode": measurement_mode,
         "fabric_override": fabric_override,
@@ -696,6 +726,14 @@ def api_profiles():
         else dict(request.form)
     )
     body, status_code = create_profile_from_payload(payload)
+    return jsonify(body), status_code
+
+
+@main_bp.route("/api/profiles/<int:profile_id>", methods=["DELETE"])
+def api_delete_profile(profile_id: int):
+    from app.routes.profiles import delete_profile_by_id
+
+    body, status_code = delete_profile_by_id(profile_id)
     return jsonify(body), status_code
 
 

@@ -60,3 +60,56 @@ def test_frozen_pyinstaller_resolves_base_dir_to_executable_parent(monkeypatch, 
     finally:
         monkeypatch.undo()
         importlib.reload(config_module)
+
+
+def test_create_app_sets_offline_cache_env_defaults(monkeypatch, tmp_path):
+    from app import create_app
+
+    for key in (
+        "HF_HOME",
+        "TORCH_HOME",
+        "TIMM_CACHE_DIR",
+        "HF_HUB_OFFLINE",
+        "TRANSFORMERS_OFFLINE",
+        "ONLINE_CACHE_WARMUP",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    class _TestConfig(Config):
+        BASE_DIR = tmp_path
+        UPLOAD_FOLDER = tmp_path / "uploads"
+        PROCESSED_FOLDER = tmp_path / "processed"
+        MODEL_DIR = tmp_path / "models"
+        ONNX_DIR = MODEL_DIR / "onnx"
+        SUPPORT_DIR = MODEL_DIR / "support"
+        CACHE_DIR = MODEL_DIR / "cache"
+        SQLALCHEMY_DATABASE_URI = f"sqlite:///{tmp_path / 'test.db'}"
+
+    create_app(_TestConfig)
+    assert _TestConfig.CACHE_DIR.is_dir()
+    assert Path(os.environ["HF_HOME"]) == _TestConfig.CACHE_DIR
+    assert Path(os.environ["TORCH_HOME"]) == _TestConfig.CACHE_DIR
+    assert Path(os.environ["TIMM_CACHE_DIR"]) == _TestConfig.CACHE_DIR
+    assert os.environ["HF_HUB_OFFLINE"] == "1"
+    assert os.environ["TRANSFORMERS_OFFLINE"] == "1"
+
+
+def test_winclip_runner_raises_actionable_error_on_cache_miss(monkeypatch, tmp_path):
+    import torch
+    import app.ml_models as ml_models
+
+    def _fail_winclip(*args, **kwargs):
+        raise OSError("LocalEntryNotFoundError: offline mode enabled")
+
+    monkeypatch.setattr(ml_models, "WinClipModel", _fail_winclip)
+
+    try:
+        ml_models.WinClipFewShotRunner(
+            device=torch.device("cpu"),
+            cache_dir=tmp_path / "cache",
+        )
+        assert False, "Expected RuntimeError on cache miss"
+    except RuntimeError as exc:
+        msg = str(exc)
+        assert "warm_winclip_cache.py" in msg
+        assert "ONLINE_CACHE_WARMUP=1" in msg

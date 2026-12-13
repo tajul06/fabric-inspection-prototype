@@ -1,4 +1,5 @@
 import logging
+import os
 import threading
 import uuid
 from enum import Enum
@@ -24,6 +25,7 @@ from .onnx_runner import (
     OnnxClassifierSession,
     OnnxPatchcoreSession,
     OnnxProtoClassifier,
+    SharedPatchCoreRunner,
 )
 from .roll_lock import RollLockStore
 from .support_library import SupportLibraryManager
@@ -311,8 +313,30 @@ class PatchcoreCkptRunner:
                 LOGGER.debug("Temporary prediction file cleanup failed: %s", temp_path)
 
 
+def _is_cache_miss_error(exc: Exception) -> bool:
+    if isinstance(exc, OSError):
+        return True
+    exc_name = type(exc).__name__.lower()
+    message = str(exc).lower()
+    offline_tokens = (
+        "localentrynotfound",
+        "offlinemodeisenabled",
+        "offline",
+        "local_files_only",
+        "cannot find the requested files",
+        "not found in the local",
+        "we couldn't connect",
+    )
+    return any(token in exc_name or token in message for token in offline_tokens)
+
+
 class WinClipFewShotRunner:
-    def __init__(self, device: torch.device, class_name: str | None = None) -> None:
+    def __init__(
+        self,
+        device: torch.device,
+        class_name: str | None = None,
+        cache_dir: Path | str | None = None,
+    ) -> None:
         if WinClipModel is None:
             raise RuntimeError("WinCLIP runtime is unavailable.")
 
@@ -320,9 +344,26 @@ class WinClipFewShotRunner:
         if not default_name:
             default_name = "fabric"
 
+        active_cache = str(
+            cache_dir
+            or os.environ.get("HF_HOME")
+            or os.environ.get("TORCH_HOME")
+            or (Path(__file__).resolve().parent.parent / "models" / "cache")
+        )
+        LOGGER.info("Initializing WinCLIP (cache_dir=%s)", active_cache)
+
         self.default_class_name = default_name
         self.device = device
-        self.model = WinClipModel(class_name=self.default_class_name, apply_transform=False)
+        self.cache_dir = active_cache
+        try:
+            self.model = WinClipModel(class_name=self.default_class_name, apply_transform=False)
+        except Exception as exc:
+            if _is_cache_miss_error(exc):
+                raise RuntimeError(
+                    f"WinCLIP weights are not cached locally in '{active_cache}'. "
+                    "Run: ONLINE_CACHE_WARMUP=1 .venv\\Scripts\\python.exe scripts/warm_winclip_cache.py"
+                ) from exc
+            raise
         self.model.to(self.device)
         self.model.eval()
         self.transform = self.model.transform
@@ -467,6 +508,10 @@ class MLModelManager:
     def __init__(self, model_dir: Path) -> None:
         self.model_dir = Path(model_dir)
         self.onnx_dir = self.model_dir / "onnx"
+        self.banks_dir = self.model_dir / "banks"
+        self._shared_patchcore_runner: SharedPatchCoreRunner | None = None
+        self._shared_patchcore_init_attempted = False
+        self._shared_patchcore_lock = threading.Lock()
         self.project_root = self.model_dir.parent
         self.workspace_roots = [self.project_root]
         parent_root = self.project_root.parent
@@ -487,6 +532,7 @@ class MLModelManager:
             "knitted": None,
         }
         self._winclip_lock = threading.Lock()
+        self._winclip_load_error: str | None = None
         self.roll_locks = RollLockStore()
         self.support_library = SupportLibraryManager(self.model_dir, self.workspace_roots)
         self.pattern_labels: dict[str, list[str]] = {
@@ -524,8 +570,29 @@ class MLModelManager:
             ]
         )
 
+    def _get_shared_patchcore_runner(self) -> SharedPatchCoreRunner | None:
+        with self._shared_patchcore_lock:
+            if not self._shared_patchcore_init_attempted:
+                self._shared_patchcore_init_attempted = True
+                backbone_path = self.onnx_dir / "patchcore_backbone_wrn50.onnx"
+                if backbone_path.is_file():
+                    try:
+                        self._shared_patchcore_runner = SharedPatchCoreRunner(
+                            backbone_onnx=backbone_path,
+                            banks_dir=self.banks_dir,
+                        )
+                        LOGGER.info("Loaded SharedPatchCoreRunner from %s", backbone_path)
+                    except Exception as exc:  # pragma: no cover
+                        LOGGER.warning("Failed to load SharedPatchCoreRunner %s: %s", backbone_path, exc)
+            return self._shared_patchcore_runner
+
     def requires_winclip_fewshot(self, fabric_type: str, pattern_type: str) -> bool:
         pattern_key = self._build_pattern_key(fabric_type, pattern_type)
+        if (
+            (self.onnx_dir / "patchcore_backbone_wrn50.onnx").is_file()
+            and (self.banks_dir / f"{pattern_key}.npz").is_file()
+        ):
+            return False
         return self.pattern_anomaly_models.get(pattern_key) is None
 
     def get_roll_lock(self, roll_id: str) -> tuple[str, str] | None:
@@ -932,6 +999,7 @@ class MLModelManager:
 
     def _load_winclip_model(self, fabric_type: str) -> WinClipFewShotRunner | None:
         if not HAS_WINCLIP_RUNTIME:
+            self._winclip_load_error = "WinCLIP runtime import failed; anomalib/open-clip-torch is unavailable."
             LOGGER.warning("WinCLIP runtime import failed; cannot load WinCLIP for %s", fabric_type)
             return None
 
@@ -939,11 +1007,19 @@ class MLModelManager:
             if cached_runner is not None:
                 return cached_runner
 
+        cache_dir = self.model_dir / "cache"
+        LOGGER.info("Loading WinCLIP for %s using cache_dir=%s", fabric_type, cache_dir)
         try:
-            runner = WinClipFewShotRunner(device=self.device, class_name="fabric")
+            runner = WinClipFewShotRunner(
+                device=self.device,
+                class_name="fabric",
+                cache_dir=cache_dir,
+            )
+            self._winclip_load_error = None
             LOGGER.info("Loaded WinCLIP model (shared) for %s", fabric_type)
             return runner
         except Exception as exc:  # pragma: no cover
+            self._winclip_load_error = str(exc)
             LOGGER.warning("Failed to load WinCLIP model for %s: %s", fabric_type, exc)
             return None
 
@@ -968,7 +1044,8 @@ class MLModelManager:
     ) -> tuple[float, np.ndarray, np.ndarray]:
         runner = self._get_winclip_model(fabric_type)
         if runner is None:
-            raise ValueError(f"WinCLIP model not available for {fabric_type}.")
+            detail = self._winclip_load_error or f"WinCLIP model not available for {fabric_type}."
+            raise ValueError(detail)
 
         class_name = "woven fabric" if fabric_type == "woven" else "knitted fabric"
         score, anomaly_map = runner.predict(image_bgr, support_images, k_shot, class_name=class_name)
@@ -1044,22 +1121,80 @@ class MLModelManager:
             return {}
         return self.support_library.reload_classifier_support(fabric, classifier)
 
+    def classify_defect_boxes(
+        self,
+        image_bgr: np.ndarray,
+        defects: list[dict[str, Any]],
+        fabric_type: str = "woven",
+        pad_ratio: float = 0.18,
+    ) -> list[dict[str, Any]]:
+        """Crop each defect bbox with padding and attach ProtoNet defect_class & confidence."""
+        if not defects or image_bgr is None or image_bgr.size == 0:
+            return defects
+
+        fabric = _canonical_fabric_label(fabric_type)
+        proto_classifier = (
+            self.knitted_proto_classifier if fabric == "knitted" else self.woven_proto_classifier
+        )
+        if proto_classifier is None:
+            return defects
+
+        img_h, img_w = image_bgr.shape[:2]
+        for defect in defects:
+            bbox = defect.get("bbox")
+            if not bbox or len(bbox) != 4:
+                continue
+            x, y, w, h = [int(v) for v in bbox]
+            if w <= 0 or h <= 0:
+                continue
+
+            pad_x = max(2, int(round(w * pad_ratio)))
+            pad_y = max(2, int(round(h * pad_ratio)))
+            x0 = max(0, x - pad_x)
+            y0 = max(0, y - pad_y)
+            x1 = min(img_w, x + w + pad_x)
+            y1 = min(img_h, y + h + pad_y)
+            crop = image_bgr[y0:y1, x0:x1]
+            if crop.size == 0:
+                continue
+
+            try:
+                if hasattr(proto_classifier, "predict_topk"):
+                    topk = proto_classifier.predict_topk(crop, k=1)
+                    pred = topk[0] if topk else None
+                else:
+                    pred = proto_classifier.predict(crop)
+            except Exception as exc:  # pragma: no cover
+                LOGGER.warning("Per-box ProtoNet classification failed: %s", exc)
+                pred = None
+
+            if pred is not None:
+                defect["defect_class"] = str(pred[0])
+                defect["confidence"] = float(np.clip(float(pred[1]), 0.0, 1.0))
+
+        return defects
+
     def _load_knitted_proto_classifier(self) -> KnittedProtoAnomalyClassifier | OnnxProtoClassifier | None:
         support_root = self._resolve_knitted_proto_support_root()
-        if support_root is None:
-            return None
-
         onnx_path = self.onnx_dir / "proto_knitted_backbone.onnx"
-        if onnx_path.exists():
+        prototypes_path = self.onnx_dir / "prototypes_knitted.npz"
+        classes_config_path = self.onnx_dir / "proto_knitted_classes.json"
+
+        if onnx_path.exists() and (prototypes_path.is_file() or support_root is not None):
             try:
                 classifier = OnnxProtoClassifier(
                     onnx_path=onnx_path,
                     support_root=support_root,
+                    prototypes_path=prototypes_path if prototypes_path.is_file() else None,
+                    classes_config_path=classes_config_path if classes_config_path.is_file() else None,
                 )
                 LOGGER.info("Loaded knitted proto ONNX classifier from %s", onnx_path)
                 return classifier
             except Exception as exc:
                 LOGGER.warning("Failed loading knitted proto ONNX classifier: %s", exc)
+
+        if support_root is None:
+            return None
 
         ckpt_path = self._resolve_knitted_proto_ckpt()
         if ckpt_path is None:
@@ -1079,21 +1214,26 @@ class MLModelManager:
 
     def _load_woven_proto_classifier(self) -> KnittedProtoAnomalyClassifier | OnnxProtoClassifier | None:
         support_root = self._resolve_woven_proto_support_root()
-        if support_root is None:
-            return None
-
         onnx_path = self.onnx_dir / "proto_woven_backbone.onnx"
-        if onnx_path.exists():
+        prototypes_path = self.onnx_dir / "prototypes_woven.npz"
+        classes_config_path = self.onnx_dir / "proto_woven_classes.json"
+
+        if onnx_path.exists() and (prototypes_path.is_file() or support_root is not None):
             try:
                 classifier = OnnxProtoClassifier(
                     onnx_path=onnx_path,
                     support_root=support_root,
                     class_order=self.woven_fault_class_order,
+                    prototypes_path=prototypes_path if prototypes_path.is_file() else None,
+                    classes_config_path=classes_config_path if classes_config_path.is_file() else None,
                 )
                 LOGGER.info("Loaded woven proto ONNX classifier from %s", onnx_path)
                 return classifier
             except Exception as exc:
                 LOGGER.warning("Failed loading woven proto ONNX classifier: %s", exc)
+
+        if support_root is None:
+            return None
 
         ckpt_path = self._resolve_woven_proto_ckpt()
         if ckpt_path is None:
@@ -1178,6 +1318,22 @@ class MLModelManager:
         pattern_type: str,
     ) -> tuple[float, np.ndarray, np.ndarray, str]:
         pattern_key = self._build_pattern_key(fabric_type, pattern_type)
+        shared_runner = self._get_shared_patchcore_runner()
+        if shared_runner is not None and shared_runner.has_bank(pattern_key):
+            try:
+                score, anomaly_map = shared_runner.predict(image_bgr, pattern_id=pattern_key)
+                target_h, target_w = image_bgr.shape[:2]
+                if anomaly_map.shape != (target_h, target_w):
+                    anomaly_map = cv2.resize(
+                        anomaly_map,
+                        (target_w, target_h),
+                        interpolation=cv2.INTER_LINEAR,
+                    ).astype(np.float32)
+                heatmap = build_heatmap(anomaly_map)
+                return score, anomaly_map, heatmap, pattern_key
+            except Exception as exc:  # pragma: no cover
+                LOGGER.warning("SharedPatchCoreRunner inference failed for %s: %s", pattern_key, exc)
+
         inferencer = self.pattern_anomaly_models.get(pattern_key)
 
         if inferencer is not None:
@@ -1202,6 +1358,23 @@ class MLModelManager:
         return "knitted", 0.58
 
     def detect_anomaly(self, image_bgr: np.ndarray, fabric_type: str) -> tuple[float, np.ndarray, np.ndarray]:
+        normalized_fabric = _canonical_fabric_label(fabric_type)
+        shared_runner = self._get_shared_patchcore_runner()
+        if shared_runner is not None and shared_runner.has_bank(normalized_fabric):
+            try:
+                score, anomaly_map = shared_runner.predict(image_bgr, pattern_id=normalized_fabric)
+                target_h, target_w = image_bgr.shape[:2]
+                if anomaly_map.shape != (target_h, target_w):
+                    anomaly_map = cv2.resize(
+                        anomaly_map,
+                        (target_w, target_h),
+                        interpolation=cv2.INTER_LINEAR,
+                    ).astype(np.float32)
+                heatmap = build_heatmap(anomaly_map)
+                return float(np.clip(score, 0.0, 1.0)), anomaly_map, heatmap
+            except Exception as exc:  # pragma: no cover
+                LOGGER.warning("SharedPatchCoreRunner fabric fallback failed for %s: %s", normalized_fabric, exc)
+
         inferencer = self.patchcore_models.get(fabric_type)
         if inferencer is not None:
             try:

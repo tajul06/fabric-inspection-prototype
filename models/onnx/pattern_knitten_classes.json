@@ -1,0 +1,12 @@
+{
+  "subset": "Knitten",
+  "image_size": 224,
+  "class_names": [
+    "Plain",
+    "Stripe"
+  ],
+  "class_to_idx": {
+    "Plain": 0,
+    "Stripe": 1
+  }
+}
