@@ -51,6 +51,8 @@ def create_app(config_class: type[Config] = Config) -> Flask:
     Path(app.config["UPLOAD_FOLDER"]).mkdir(parents=True, exist_ok=True)
     Path(app.config["PROCESSED_FOLDER"]).mkdir(parents=True, exist_ok=True)
     Path(app.config["MODEL_DIR"]).mkdir(parents=True, exist_ok=True)
+    if app.config.get("DATA_DIR"):
+        Path(app.config["DATA_DIR"]).mkdir(parents=True, exist_ok=True)
     cache_dir = app.config.get("CACHE_DIR") or (Path(app.config["MODEL_DIR"]) / "cache")
     configure_offline_cache_env(cache_dir)
 

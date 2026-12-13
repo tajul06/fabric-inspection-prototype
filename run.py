@@ -32,6 +32,12 @@ from app import create_app  # noqa: E402
 
 app = create_app()
 
+def resolve_port(default: int = 5000) -> int:
+    """Resolve listening port from the PORT environment variable."""
+    raw = (os.getenv("PORT") or "").strip()
+    return int(raw) if raw else default
+
+
 if __name__ == "__main__":
     if app.config.get("PREWARM_MODELS"):
         with app.app_context():
@@ -40,4 +46,4 @@ if __name__ == "__main__":
             mgr = get_model_manager()
             if hasattr(mgr, "prewarm"):
                 mgr.prewarm()
-    waitress.serve(app, host="0.0.0.0", port=5000, threads=4)
+    waitress.serve(app, host="0.0.0.0", port=resolve_port(), threads=4)

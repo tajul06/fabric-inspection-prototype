@@ -29,9 +29,10 @@ def configure_offline_cache_env(cache_dir: Path | str) -> Path:
 
 class Config:
     BASE_DIR = resolve_base_dir()
+    DATA_DIR = Path(os.getenv("DATA_DIR") or BASE_DIR)
 
     SECRET_KEY = os.getenv("FLASK_SECRET_KEY", "dev-secret-change-me")
-    SQLALCHEMY_DATABASE_URI = f"sqlite:///{BASE_DIR / 'fabric_inspection.db'}"
+    SQLALCHEMY_DATABASE_URI = os.getenv("DATABASE_URL") or f"sqlite:///{DATA_DIR / 'fabric_inspection.db'}"
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     MAX_CONTENT_LENGTH = 25 * 1024 * 1024
 

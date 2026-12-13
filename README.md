@@ -1,6 +1,8 @@
 # Fabric Inspection Prototype
 
-A Flask + Waitress web application for automated fabric defect detection, per-box fault classification, and ASTM 4-point scoring using ONNX Runtime (`SharedPatchCoreRunner`) and Prototypical Networks. Supports both knitted and woven fabrics with live camera capture and Auto-Stride inspection.
+## Overview
+
+Automated textile defect inspection prototype with ASTM D5430 4-point grading, per-box multi-fault classification, and human-in-the-loop (HITL) calibration. Built on Flask + Waitress and ONNX Runtime (`SharedPatchCoreRunner` + Prototypical Networks), it supports knitted and woven fabrics, live MJPEG camera capture with Auto-Stride inspection, and persistent SQLite inspection history.
 
 <img width="850" alt="Fabric Inspection HMI" src="demos/demo%20image.png" />
 
@@ -15,6 +17,13 @@ A Flask + Waitress web application for automated fabric defect detection, per-bo
 <img width="1364" height="1244" alt="fig_4_11_clahe_comparison" src="https://github.com/user-attachments/assets/8c23aa64-0090-45dc-bbff-33018cc24813" />
 
 ## Architecture
+
+End-to-end inspection pipeline:
+- **Shared Backbone:** Single `wide_resnet50_2` ONNX backbone (`models/onnx/patchcore_backbone_wrn50.onnx`, `256×256` input → `(1024, 1536)` patches).
+- **Swappable Memory Banks:** Per-pattern `float16` `.npz` 9-NN memory banks (`models/banks/<pattern_id>.npz`) cached in memory after first load.
+- **Two-Stage Hysteresis Thresholding:** `build_hysteresis_mask()` anchors weak defect regions to strong peaks with a flood guard to separate adjacent faults without merging.
+- **Per-Box ProtoNet Classification:** Each detected bounding box (18% crop padding) is classified by `OnnxProtoClassifier` into `detected_classes[]` with confidence overlays.
+- **Fabric Profile Sensitivity Presets:** Built-in `Strict` (`0.40/0.45`), `Balanced` (`0.50/0.55`), and `Lenient` (`0.65/0.70`) presets plus PIN-gated custom `FabricProfile` rules and ASTM D5430 4-point grading (`0 → PASS`, `1–3 → HOLD`, `>= 4 → REJECT`).
 
 <img width="1024" height="1024" alt="figure_3_1_system_architecture" src="https://github.com/user-attachments/assets/dc8a8f9b-bb1c-42bb-981c-dd81c179a317" />
 
@@ -132,41 +141,49 @@ Trained and evaluated across five fabric datasets covering woven and knitted def
 
 <img width="990" height="1918" alt="fig_4_1_dataset_samples" src="https://github.com/user-attachments/assets/1780e45e-93df-4f33-8bc3-5c1f1c14f5d3" />
 
-## Setup
+## Quickstart
 
-### Prerequisites
+### Docker (Recommended for Deployment)
+
+```bash
+docker compose up --build
+```
+
+Open `http://127.0.0.1:5000`. Inspection outputs and the SQLite database persist across restarts via `./processed` and `./data`.
+
+To run on a custom port (e.g., Hugging Face Spaces on port `7860`):
+
+```bash
+docker run -p 7860:7860 -e PORT=7860 fabric-qc
+```
+
+### Local (`.venv`)
+
+#### Prerequisites
 - Python 3.12 (required for `torch==2.6.0` / `anomalib==2.0.0` compatibility) and [`uv`](https://docs.astral.sh/uv/).
 - Optional: CUDA 11.8+ for GPU acceleration.
 
-### Installation
+#### Installation & Run
 
 ```powershell
 uv venv --python 3.12 .venv
-uv pip install --python .venv\Scripts\python.exe -r requirement_cpu1.txt
+uv pip install --python .venv\Scripts\python.exe -r requirements.txt
+.venv\Scripts\python.exe run.py
 ```
 
+Serves on `http://0.0.0.0:5000` (configurable via `PORT`; open `http://127.0.0.1:5000` locally, or `http://<LAN_IP>:5000` on your network).
+
 ### Configuration (`app/config.py`)
+- `PORT`: Listening port (defaults to `5000`; set `7860` on Hugging Face Spaces).
+- `DATA_DIR` / `DATABASE_URL`: Directory or SQLAlchemy URI for `fabric_inspection.db` (defaults to repo root locally, `/app/data` in Docker).
 - `FLASK_SECRET_KEY`: Flask session secret (defaults to dev key).
 - `ADMIN_PIN`: Calibration/Admin workspace PIN (defaults to `1234`).
 - `PREWARM_MODELS`: Set `1` (default) to prewarm ONNX sessions at startup.
 - `ONLINE_CACHE_WARMUP`: Set `1` only when warming `models/cache/` online; otherwise `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` are enforced.
 - `MAX_CONTENT_LENGTH`: Max upload size (`25 MB`).
 
-## Running the Application
-
 ### Live Demo
 <img width="850" alt="Live Fabric Inspection Demo" src="demos/live.gif" />
-
-### Waitress Server
-```powershell
-.venv\Scripts\python.exe run.py
-```
-Serves on `http://0.0.0.0:5000` (open `http://127.0.0.1:5000` locally, or `http://<LAN_IP>:5000` on your network).
-
-### Run Tests
-```powershell
-.venv\Scripts\python.exe -m pytest
-```
 
 ### Build Executables
 ```powershell
@@ -180,7 +197,16 @@ build_cuda.bat  # -> dist/main.exe (CUDA)
 - **Inspection & Camera:** `POST /api/inspect`, `POST /api/inspect_latest`, `POST /api/camera/start`, `POST /api/camera/stop`, `GET /api/camera/feed`, `GET /api/camera/status`, `POST /blend_api`, `POST /local_score_api`, `POST /pipeline_preview_api`
 - **Profiles, Admin & History:** `GET/POST /api/profiles`, `DELETE /api/profiles/<id>`, `POST /api/admin/unlock`, `POST /api/support/add`, `GET /api/history`, `GET /api/export_csv`
 
-## Inference Latency Benchmark
+## Latency Benchmark
+
+### Clean vs. Multi-Fault Summary
+
+| Scenario | Bank Load (Cold / Warm ms) | Mean (ms) | p50 (ms) | p95 (ms) | Stride Budget (1275 ms) |
+|---|---|---:|---:|---:|---|
+| Clean Frame | _TBD / TBD_ | _TBD_ | _TBD_ | _TBD_ | _PASS / OVER BUDGET_ |
+| Multi-Fault Frame | _TBD / TBD_ | _TBD_ | _TBD_ | _TBD_ | _PASS / OVER BUDGET_ |
+
+### Stage-by-Stage Baseline (`woven_plain`, CPU)
 
 Measured on CPU with `SharedPatchCoreRunner` (`models/onnx/patchcore_backbone_wrn50.onnx` + `float16` `.npz` memory bank) across `test image/` (`woven_plain`, 5 warmup + 30 measured runs, `boxes/frame = 1`):
 
@@ -196,12 +222,19 @@ Measured on CPU with `SharedPatchCoreRunner` (`models/onnx/patchcore_backbone_wr
 | Per-Box ProtoNet Classify | 31.13 | 26.43 | 59.38 | 81.66 |
 | **Total Pipeline** | **336.04** | **328.59** | **400.02** | **482.03** |
 
-Reproduce locally:
+## Benchmarking & Tests
+
+Run the latency profiler:
 ```powershell
 .venv\Scripts\python.exe scripts/benchmark_latency.py --image "test image" --pattern woven_plain --warmup 5 --runs 30
 ```
 
-## Dependencies (`requirement_cpu1.txt`)
+Run the full test suite:
+```powershell
+.venv\Scripts\python.exe -m pytest
+```
+
+## Dependencies (`requirements.txt`)
 
 - **Web:** `Flask==3.1.3`, `Flask-SQLAlchemy==3.1.1`, `SQLAlchemy==2.0.49`, `waitress==3.0.2`, `Werkzeug==3.1.8`, `Requests==2.33.1`
 - **ML & Vision:** `onnxruntime==1.32.0`, `torch==2.6.0`, `torchvision==0.21.0`, `anomalib[full]==2.0.0`, `timm==1.0.26`, `open-clip-torch==2.24.0`, `opencv_python==4.11.0.86`, `numpy==2.4.4`

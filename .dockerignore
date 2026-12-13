@@ -1,0 +1,43 @@
+# Python & environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Version control & IDE
+.git/
+.gitignore
+.github/
+.vscode/
+.idea/
+.claude/
+.gemini/
+.superpowers/
+
+# Runtime / generated data
+processed/
+uploads/
+data/
+*.db
+*.sqlite3
+*.log
+
+# Heavy checkpoints, training artifacts & local assets
+*.ckpt
+models/models/
+models/anomaly_maps/
+models/__results___files/
+models/__huggingface_repos__.json
+tests/
+demos/
+docs/
+wiki/
+test image/
+graphify-out/
+build/
+dist/
+*.spec
+*.bat

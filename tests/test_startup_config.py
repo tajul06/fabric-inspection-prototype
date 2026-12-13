@@ -113,3 +113,32 @@ def test_winclip_runner_raises_actionable_error_on_cache_miss(monkeypatch, tmp_p
         msg = str(exc)
         assert "warm_winclip_cache.py" in msg
         assert "ONLINE_CACHE_WARMUP=1" in msg
+
+
+def test_resolve_port_defaults_and_env_override(monkeypatch):
+    monkeypatch.delenv("PORT", raising=False)
+    assert run_module.resolve_port() == 5000
+
+    monkeypatch.setenv("PORT", "7860")
+    assert run_module.resolve_port() == 7860
+
+    monkeypatch.setenv("PORT", "")
+    assert run_module.resolve_port() == 5000
+
+
+def test_config_database_uri_respects_data_dir_and_database_url(monkeypatch, tmp_path):
+    import importlib
+    import app.config as config_module
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    reloaded = importlib.reload(config_module)
+    try:
+        assert reloaded.Config.SQLALCHEMY_DATABASE_URI == f"sqlite:///{tmp_path / 'fabric_inspection.db'}"
+
+        monkeypatch.setenv("DATABASE_URL", "sqlite:///custom.db")
+        reloaded = importlib.reload(config_module)
+        assert reloaded.Config.SQLALCHEMY_DATABASE_URI == "sqlite:///custom.db"
+    finally:
+        monkeypatch.undo()
+        importlib.reload(config_module)

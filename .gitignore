@@ -59,15 +59,28 @@ Thumbs.db
 # Project-specific
 processed/
 uploads/
+data/
 cache/
 tests/temp/
 tests/baseline_results.json
 *.db
+*.sqlite3
 *.log
 debug_*.py
+requirement_cpu1.txt
+requirements_cpu.txt
+requirements_cuda.txt
+models/models/
+models/anomaly_maps/
+models/__results___files/
+models/__huggingface_repos__.json
+graphify-out/.graphify_*.json
+demos/
+test image/
 
 # Agent / Worktree Scratch
 .claude/
+.gemini/
 .superpowers/
 
 # Build outputs
