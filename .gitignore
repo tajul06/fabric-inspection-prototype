@@ -76,7 +76,6 @@ models/anomaly_maps/
 models/__results___files/
 models/__huggingface_repos__.json
 graphify-out/.graphify_*
-demos/
 test image/
 
 # Agent / Worktree Scratch
