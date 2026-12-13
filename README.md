@@ -27,18 +27,40 @@ End-to-end inspection pipeline:
 
 ```mermaid
 flowchart TD
-    A["Input: Image Upload or CameraWorker (MJPEG / Auto-Stride)"] --> B["CLAHE Preprocessing (app/utils.py)"]
-    B --> C["Fabric Classifier (fabric_classifier.onnx) + RollLockStore"]
-    C -->|"Known Pattern (Auto)"| D["Pattern Classifier (pattern_woven / pattern_knitted.onnx)"]
-    C -->|"Unknown Pattern"| E["WinClipFewShotRunner (3/5/10 Normal Shots)"]
-    D --> F["SharedPatchCoreRunner (patchcore_backbone_wrn50.onnx -> 1024x1536)"]
-    F --> G["9-NN Scoring vs. float16 .npz Bank (models/banks/)"]
-    E --> H["Two-Stage Hysteresis Mask + Flood Guard"]
-    G --> H
-    H --> I["Per-Box Crop (18% Pad) -> OnnxProtoClassifier + SupportLibraryManager"]
-    I --> J["ASTM D5430 4-Point Grading (PASS 0 / HOLD 1-3 / REJECT >= 4)"]
-    P["FabricProfile Presets (Strict / Balanced / Lenient)"] --> J
-    J --> K["SQLite (data/fabric_inspection.db) + processed/ + Offline ISA-101 HMI"]
+    classDef io fill:#1e293b,stroke:#475569,color:#f8fafc
+    classDef ml fill:#0f172a,stroke:#3b82f6,color:#e2e8f0
+    classDef logic fill:#1e1b4b,stroke:#6366f1,color:#e0e7ff
+    classDef out fill:#064e3b,stroke:#10b981,color:#ecfdf5
+
+    subgraph Ingestion
+        A["Image Upload / CameraWorker (MJPEG · Auto-Stride)"]:::io
+        B["CLAHE Preprocessing (app/utils.py)"]:::io
+    end
+
+    subgraph Classification["Routing & Classification"]
+        C["Fabric Classifier (fabric_classifier.onnx) + RollLockStore"]:::ml
+        D["Pattern Classifier (pattern_woven / pattern_knitted.onnx)"]:::ml
+        E["WinClipFewShotRunner (3 / 5 / 10 Normal Shots)"]:::ml
+    end
+
+    subgraph Detection["Anomaly & Multi-Fault Pipeline"]
+        F["SharedPatchCoreRunner (WRN50 ONNX -> 1024x1536)"]:::ml
+        G["9-NN Scoring vs. float16 .npz Bank (models/banks/)"]:::ml
+        H["Two-Stage Hysteresis Mask + Flood Guard"]:::logic
+        I["Per-Box Crop (18% Pad) -> OnnxProtoClassifier + SupportLibrary"]:::ml
+    end
+
+    subgraph Grading["Grading & Persistence"]
+        P["FabricProfile Presets (Strict / Balanced / Lenient)"]:::logic
+        J["ASTM D5430 4-Point Grading (PASS 0 · HOLD 1-3 · REJECT >= 4)"]:::logic
+        K["SQLite (data/fabric_inspection.db) · processed/ · Offline ISA-101 HMI"]:::out
+    end
+
+    A --> B --> C
+    C -->|"Known Pattern (Auto)"| D --> F --> G --> H
+    C -->|"Unknown Pattern"| E --> H
+    H --> I --> J
+    P --> J --> K
 ```
 
 ### Project Structure
@@ -102,15 +124,19 @@ fabric-inspection-prototype/
 
 ```mermaid
 flowchart LR
-    U["Upload / CameraWorker"] --> C["CLAHE Enhance"]
-    C --> F["Fabric Type (knitted / woven)"]
-    F -->|"auto"| P["Pattern Classifier ONNX"]
-    F -->|"unknown"| W["WinCLIP (3/5/10 shots)"]
-    P --> S["SharedPatchCoreRunner (WRN50 + .npz 9-NN)"]
-    S --> H["Hysteresis Mask + Flood Guard"]
+    classDef stage fill:#0f172a,stroke:#3b82f6,color:#e2e8f0
+    classDef gate fill:#1e1b4b,stroke:#6366f1,color:#e0e7ff
+    classDef store fill:#064e3b,stroke:#10b981,color:#ecfdf5
+
+    U["Upload / CameraWorker"]:::stage --> C["CLAHE Enhance"]:::stage
+    C --> F["Fabric Type (knitted / woven)"]:::stage
+    F -->|"auto"| P["Pattern Classifier ONNX"]:::stage
+    F -->|"unknown"| W["WinCLIP (3/5/10 shots)"]:::stage
+    P --> S["SharedPatchCoreRunner (WRN50 + .npz 9-NN)"]:::stage
+    S --> H["Hysteresis Mask + Flood Guard"]:::gate
     W --> H
-    H --> B["Per-Box Crop (18% pad) + OnnxProtoClassifier"]
-    B --> D["ASTM 4-Point Grade + SQLite / processed/"]
+    H --> B["Per-Box Crop (18% pad) + OnnxProtoClassifier"]:::stage
+    B --> D["ASTM 4-Point Grade + SQLite / processed/"]:::store
 ```
 
 1. **Input:** Upload an image or capture from `CameraWorker` (manual or Auto-Stride `FOV / Roll Speed` interval).
@@ -159,20 +185,25 @@ Per-pattern PatchCore evaluation across all 22 woven patterns achieved a mean im
 
 ```mermaid
 flowchart TD
-    M["Hysteresis Binary Mask (8-connected components)"] --> F{"area_ratio >= min_component_area?"}
-    F -->|"No"| IGN["Ignore noise component"]
+    classDef neutral fill:#1e293b,stroke:#475569,color:#f8fafc
+    classDef pass fill:#064e3b,stroke:#10b981,color:#ecfdf5
+    classDef hold fill:#78350f,stroke:#f59e0b,color:#fef3c7
+    classDef reject fill:#7f1d1d,stroke:#ef4444,color:#fee2e2
+
+    M["Hysteresis Binary Mask (8-connected components)"]:::neutral --> F{"area_ratio >= min_component_area?"}
+    F -->|"No"| IGN["Ignore noise component"]:::neutral
     F -->|"Yes"| A{"Component area_ratio"}
-    A -->|"< 0.001"| P1["1 pt (minor)"]
-    A -->|"0.001 - 0.005"| P2["2 pts (moderate)"]
-    A -->|"0.005 - 0.015"| P3["3 pts (major)"]
-    A -->|">= 0.015"| P4["4 pts (critical)"]
-    P1 --> SUM["Sum total_points across frame"]
+    A -->|"< 0.001"| P1["1 pt · minor"]:::neutral
+    A -->|"0.001 – 0.005"| P2["2 pts · moderate"]:::hold
+    A -->|"0.005 – 0.015"| P3["3 pts · major"]:::hold
+    A -->|">= 0.015"| P4["4 pts · critical"]:::reject
+    P1 --> SUM["Sum total_points across frame"]:::neutral
     P2 --> SUM
     P3 --> SUM
     P4 --> SUM
-    SUM -->|"total_points == 0"| PASS["PASS (purge processed frame)"]
-    SUM -->|"1 <= total_points <= 3"| HOLD["HOLD (save overlays + DB record)"]
-    SUM -->|"total_points >= 4"| REJ["REJECT (save overlays + DB record)"]
+    SUM -->|"total_points == 0"| PASS["PASS (purge processed frame)"]:::pass
+    SUM -->|"1 <= total_points <= 3"| HOLD["HOLD (save overlays + DB record)"]:::hold
+    SUM -->|"total_points >= 4"| REJ["REJECT (save overlays + DB record)"]:::reject
 ```
 
 ## Dataset
