@@ -221,10 +221,12 @@ Trained and evaluated across five fabric datasets covering woven and knitted def
 
 Prebuilt `--onedir` desktop bundles (`pywebview` with automatic system-browser fallback) are published on GitHub Releases:
 
-- **Windows:** Download `FabricQC-win64.zip`, extract it, and run `FabricQC\FabricQC.exe`.
+- **Windows:** Download `FabricQC-win64.zip` and `FabricQC-models.zip`, extract `FabricQC-win64.zip`, extract `FabricQC-models.zip` into `FabricQC\`, and run `FabricQC\FabricQC.exe`.
 - **Linux:**
   ```bash
-  tar -xzf FabricQC-linux-x64.tar.gz && cd FabricQC && ./run.sh
+  tar -xzf FabricQC-linux-x64.tar.gz
+  unzip FabricQC-models.zip -d FabricQC/
+  cd FabricQC && ./run.sh
   ```
 
 > **Runtime Data:** `models/`, `samples/`, `processed/`, and `fabric_inspection.db` live beside the executable so you can add HITL support crops and `.npz` banks without rebuilding.
