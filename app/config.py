@@ -3,11 +3,25 @@ import sys
 from pathlib import Path
 
 
-def resolve_base_dir() -> Path:
-    """Resolve external application root, supporting PyInstaller --onefile."""
+def get_bundle_dir() -> Path:
+    """Resolve read-only bundled asset root (PyInstaller _MEIPASS when frozen, else repo root)."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS).resolve()
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent.parent
+
+
+def get_app_dir() -> Path:
+    """Resolve writable runtime root (executable parent when frozen, else repo root)."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+def resolve_base_dir() -> Path:
+    """Resolve external application root, supporting PyInstaller --onefile/--onedir."""
+    return get_app_dir()
 
 
 def configure_offline_cache_env(cache_dir: Path | str) -> Path:

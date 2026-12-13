@@ -142,3 +142,69 @@ def test_config_database_uri_respects_data_dir_and_database_url(monkeypatch, tmp
     finally:
         monkeypatch.undo()
         importlib.reload(config_module)
+
+
+def test_get_bundle_dir_and_get_app_dir_normal_and_frozen(monkeypatch, tmp_path):
+    import sys
+    import app.config as config_module
+
+    repo_root = Path(config_module.__file__).resolve().parent.parent
+    assert config_module.get_bundle_dir() == repo_root
+    assert config_module.get_app_dir() == repo_root
+
+    meipass_dir = tmp_path / "_MEIPASS"
+    meipass_dir.mkdir(parents=True, exist_ok=True)
+    exe_path = tmp_path / "dist" / "FabricQC" / "FabricQC.exe"
+    exe_path.parent.mkdir(parents=True, exist_ok=True)
+    exe_path.write_bytes(b"")
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(meipass_dir), raising=False)
+    monkeypatch.setattr(sys, "executable", str(exe_path))
+
+    assert config_module.get_bundle_dir() == meipass_dir.resolve()
+    assert config_module.get_app_dir() == exe_path.resolve().parent
+
+
+def test_create_app_uses_bundle_dir_for_templates_and_static(monkeypatch, tmp_path):
+    from app import create_app
+    import app as app_pkg
+
+    bundle_root = tmp_path / "bundle"
+    (bundle_root / "app" / "templates").mkdir(parents=True, exist_ok=True)
+    (bundle_root / "app" / "static").mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setattr(app_pkg, "get_bundle_dir", lambda: bundle_root)
+
+    class _TestConfig(Config):
+        BASE_DIR = tmp_path
+        DATA_DIR = tmp_path
+        UPLOAD_FOLDER = tmp_path / "uploads"
+        PROCESSED_FOLDER = tmp_path / "processed"
+        MODEL_DIR = tmp_path / "models"
+        ONNX_DIR = MODEL_DIR / "onnx"
+        SUPPORT_DIR = MODEL_DIR / "support"
+        CACHE_DIR = MODEL_DIR / "cache"
+        SQLALCHEMY_DATABASE_URI = f"sqlite:///{tmp_path / 'test.db'}"
+
+    flask_app = create_app(_TestConfig)
+    assert Path(flask_app.template_folder) == bundle_root / "app" / "templates"
+    assert Path(flask_app.static_folder) == bundle_root / "app" / "static"
+
+
+def test_find_available_port_prefers_requested_and_falls_back():
+    import socket
+    import desktop_app
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as occupied:
+        occupied.bind(("127.0.0.1", 0))
+        busy_port = occupied.getsockname()[1]
+
+        fallback_port = desktop_app.find_available_port(preferred=busy_port, host="127.0.0.1")
+        assert fallback_port != busy_port
+        assert 1024 <= fallback_port <= 65535
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        free_port = probe.getsockname()[1]
+    assert desktop_app.find_available_port(preferred=free_port, host="127.0.0.1") == free_port

@@ -92,6 +92,7 @@ build/
 dist/
 *.spec
 !main.spec
+!FabricQC.spec
 
 # OS
 .DS_Store

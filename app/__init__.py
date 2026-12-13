@@ -4,7 +4,7 @@ from flask import Flask
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from .config import Config, configure_offline_cache_env
+from .config import Config, configure_offline_cache_env, get_bundle_dir
 from .models import db
 from .routes import register_blueprints
 
@@ -45,7 +45,12 @@ def migrate_sqlite_schema(engine: Engine) -> None:
 
 
 def create_app(config_class: type[Config] = Config) -> Flask:
-    app = Flask(__name__, template_folder="templates", static_folder="static")
+    bundle_app_dir = get_bundle_dir() / "app"
+    app = Flask(
+        __name__,
+        template_folder=str(bundle_app_dir / "templates"),
+        static_folder=str(bundle_app_dir / "static"),
+    )
     app.config.from_object(config_class)
 
     Path(app.config["UPLOAD_FOLDER"]).mkdir(parents=True, exist_ok=True)
