@@ -100,7 +100,18 @@ fabric-inspection-prototype/
 
 ### Data Flow
 
-<img width="1568" height="2666" alt="fig_4_2_pipeline_flowchart" src="https://github.com/user-attachments/assets/259ff229-d001-4b19-b7c0-a2ff67436da0" />
+```mermaid
+flowchart LR
+    U["Upload / CameraWorker"] --> C["CLAHE Enhance"]
+    C --> F["Fabric Type (knitted / woven)"]
+    F -->|"auto"| P["Pattern Classifier ONNX"]
+    F -->|"unknown"| W["WinCLIP (3/5/10 shots)"]
+    P --> S["SharedPatchCoreRunner (WRN50 + .npz 9-NN)"]
+    S --> H["Hysteresis Mask + Flood Guard"]
+    W --> H
+    H --> B["Per-Box Crop (18% pad) + OnnxProtoClassifier"]
+    B --> D["ASTM 4-Point Grade + SQLite / processed/"]
+```
 
 1. **Input:** Upload an image or capture from `CameraWorker` (manual or Auto-Stride `FOV / Roll Speed` interval).
 2. **Preprocessing:** CLAHE contrast enhancement applied.
@@ -145,7 +156,24 @@ Per-pattern PatchCore evaluation across all 22 woven patterns achieved a mean im
 | **94.44%** val accuracy | **78.20%** val accuracy |
 
 ### Decision Engine — Severity Scoring
-<img width="1568" height="1654" alt="fig_4_3_decision_tree" src="https://github.com/user-attachments/assets/6a7a30ff-fd67-4b93-94c4-3619f5a38a5d" />
+
+```mermaid
+flowchart TD
+    M["Hysteresis Binary Mask (8-connected components)"] --> F{"area_ratio >= min_component_area?"}
+    F -->|"No"| IGN["Ignore noise component"]
+    F -->|"Yes"| A{"Component area_ratio"}
+    A -->|"< 0.001"| P1["1 pt (minor)"]
+    A -->|"0.001 - 0.005"| P2["2 pts (moderate)"]
+    A -->|"0.005 - 0.015"| P3["3 pts (major)"]
+    A -->|">= 0.015"| P4["4 pts (critical)"]
+    P1 --> SUM["Sum total_points across frame"]
+    P2 --> SUM
+    P3 --> SUM
+    P4 --> SUM
+    SUM -->|"total_points == 0"| PASS["PASS (purge processed frame)"]
+    SUM -->|"1 <= total_points <= 3"| HOLD["HOLD (save overlays + DB record)"]
+    SUM -->|"total_points >= 4"| REJ["REJECT (save overlays + DB record)"]
+```
 
 ## Dataset
 
