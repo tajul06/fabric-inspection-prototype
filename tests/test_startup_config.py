@@ -208,3 +208,35 @@ def test_find_available_port_prefers_requested_and_falls_back():
         probe.bind(("127.0.0.1", 0))
         free_port = probe.getsockname()[1]
     assert desktop_app.find_available_port(preferred=free_port, host="127.0.0.1") == free_port
+
+
+def test_ml_model_manager_skips_legacy_patchcore_when_shared_banks_exist(monkeypatch, tmp_path):
+    import app.ml_models as ml_models
+
+    model_dir = tmp_path / "models"
+    onnx_dir = model_dir / "onnx"
+    banks_dir = model_dir / "banks"
+    onnx_dir.mkdir(parents=True, exist_ok=True)
+    banks_dir.mkdir(parents=True, exist_ok=True)
+
+    (onnx_dir / "patchcore_backbone_wrn50.onnx").write_bytes(b"backbone")
+    (onnx_dir / "patchcore_woven.onnx").write_bytes(b"legacy-woven")
+    (onnx_dir / "patchcore_knitted.onnx").write_bytes(b"legacy-knitted")
+    (banks_dir / "woven.npz").write_bytes(b"bank-woven")
+    (banks_dir / "knitted.npz").write_bytes(b"bank-knitted")
+
+    loaded_legacy: list[str] = []
+    monkeypatch.setattr(ml_models.MLModelManager, "_load_fabric_classifier", lambda self: None)
+    monkeypatch.setattr(ml_models.MLModelManager, "_load_pattern_classifier", lambda self, ft: None)
+    monkeypatch.setattr(ml_models.MLModelManager, "_load_pattern_anomaly_models", lambda self: {})
+    monkeypatch.setattr(ml_models.MLModelManager, "_load_knitted_proto_classifier", lambda self: None)
+    monkeypatch.setattr(ml_models.MLModelManager, "_load_woven_proto_classifier", lambda self: None)
+    monkeypatch.setattr(
+        ml_models.MLModelManager,
+        "_load_patchcore_model",
+        lambda self, ft: loaded_legacy.append(ft) or "loaded",
+    )
+
+    mgr = ml_models.MLModelManager(model_dir)
+    assert loaded_legacy == []
+    assert mgr.patchcore_models == {"woven": None, "knitted": None}

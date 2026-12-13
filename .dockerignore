@@ -27,6 +27,8 @@ data/
 
 # Heavy checkpoints, training artifacts & local assets
 *.ckpt
+models/onnx/patchcore_knitted.onnx
+models/onnx/patchcore_woven.onnx
 models/models/
 models/anomaly_maps/
 models/__results___files/

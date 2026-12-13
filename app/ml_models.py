@@ -524,8 +524,8 @@ class MLModelManager:
         self.fabric_labels = ["woven", "knitted"]
         self.fabric_classifier = self._load_fabric_classifier()
         self.patchcore_models = {
-            "woven": self._load_patchcore_model("woven"),
-            "knitted": self._load_patchcore_model("knitted"),
+            "woven": None if self._has_shared_patchcore_bank("woven") else self._load_patchcore_model("woven"),
+            "knitted": None if self._has_shared_patchcore_bank("knitted") else self._load_patchcore_model("knitted"),
         }
         self.winclip_models: dict[str, WinClipFewShotRunner | None] = {
             "woven": None,
@@ -568,6 +568,12 @@ class MLModelManager:
                     std=[0.229, 0.224, 0.225],
                 ),
             ]
+        )
+
+    def _has_shared_patchcore_bank(self, fabric_type: str) -> bool:
+        return (
+            (self.onnx_dir / "patchcore_backbone_wrn50.onnx").is_file()
+            and (self.banks_dir / f"{_canonical_fabric_label(fabric_type)}.npz").is_file()
         )
 
     def _get_shared_patchcore_runner(self) -> SharedPatchCoreRunner | None:

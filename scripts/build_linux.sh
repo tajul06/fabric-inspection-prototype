@@ -16,8 +16,12 @@ DIST_DIR="$ROOT_DIR/dist/FabricQC"
 
 for rel in "models/onnx" "models/banks" "models/support" "samples"; do
     if [ -d "$ROOT_DIR/$rel" ]; then
-        mkdir -p "$(dirname "$DIST_DIR/$rel")"
-        cp -r "$ROOT_DIR/$rel" "$DIST_DIR/$rel"
+        mkdir -p "$DIST_DIR/$rel"
+        if [ "$rel" = "models/onnx" ]; then
+            find "$ROOT_DIR/$rel" -maxdepth 1 -type f ! -name 'patchcore_knitted.onnx' ! -name 'patchcore_woven.onnx' -exec cp {} "$DIST_DIR/$rel/" \;
+        else
+            cp -r "$ROOT_DIR/$rel/." "$DIST_DIR/$rel/" 2>/dev/null || true
+        fi
     fi
 done
 

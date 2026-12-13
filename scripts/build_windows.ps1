@@ -15,12 +15,19 @@ try {
 
     $DistDir = Join-Path $RootDir "dist\FabricQC"
 
+    $ExcludedOnnx = @("patchcore_knitted.onnx", "patchcore_woven.onnx")
     foreach ($RelPath in @("models\onnx", "models\banks", "models\support", "samples")) {
         $Src = Join-Path $RootDir $RelPath
         if (Test-Path $Src) {
             $Dst = Join-Path $DistDir $RelPath
-            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Dst) | Out-Null
-            Copy-Item -Path $Src -Destination $Dst -Recurse -Force
+            New-Item -ItemType Directory -Force -Path $Dst | Out-Null
+            if ($RelPath -eq "models\onnx") {
+                Get-ChildItem -Path $Src -File | Where-Object { $ExcludedOnnx -notcontains $_.Name } | ForEach-Object {
+                    Copy-Item -Path $_.FullName -Destination $Dst -Force
+                }
+            } else {
+                Copy-Item -Path (Join-Path $Src "*") -Destination $Dst -Recurse -Force -ErrorAction SilentlyContinue
+            }
         }
     }
 
