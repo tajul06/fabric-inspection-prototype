@@ -106,17 +106,20 @@ fabric-inspection-prototype/
 ├── samples/                     # Optional sample images
 ├── scripts/
 │   ├── benchmark_latency.py     # Stage-by-stage latency & FPS profiler
+│   ├── build_linux.sh           # Linux --onedir PyInstaller bundle script
+│   ├── build_windows.ps1        # Windows --onedir PyInstaller bundle script
 │   ├── export_anomalib_wrn50_backbone.py # Export shared wide_resnet50_2 ONNX backbone
 │   ├── extract_ckpt_banks.py    # Recursive .ckpt / .onnx -> float16 .npz bank extractor
 │   └── warm_winclip_cache.py    # Pre-populate WinCLIP cache for offline deployment
 ├── tests/                       # Pytest suite (unit, API, HMI, ONNX, benchmark)
 ├── .github/workflows/ci.yml     # GitHub Actions CI (pytest + Docker build)
+├── .github/workflows/release.yml# Dual-OS desktop release workflow
 ├── .dockerignore                # Docker build context exclusions
 ├── Dockerfile                   # python:3.11-slim container image
 ├── docker-compose.yml           # Local service + persistent volumes (./processed, ./data)
+├── FabricQC.spec                # Cross-platform PyInstaller --onedir spec
+├── desktop_app.py               # Desktop launcher (pywebview + browser fallback)
 ├── run.py                       # Waitress production entry point (0.0.0.0:$PORT)
-├── build_cpu.bat                # Build script for CPU executables
-├── build_cuda.bat               # Build script for CUDA executables
 └── requirements.txt             # CPU runtime dependencies
 ```
 
@@ -270,10 +273,12 @@ Serves on `http://0.0.0.0:5000` (configurable via `PORT`; open `http://127.0.0.1
 ### Live Demo
 <img width="850" alt="Live Fabric Inspection Demo" src="demos/live.gif" />
 
-### Build Executables
+### Build Desktop Bundles
 ```powershell
-build_cpu.bat   # -> dist/main.exe
-build_cuda.bat  # -> dist/main.exe (CUDA)
+pwsh scripts/build_windows.ps1   # -> dist/FabricQC-win64.zip
+```
+```bash
+bash scripts/build_linux.sh      # -> dist/FabricQC-linux-x64.tar.gz
 ```
 
 ## API Endpoints
