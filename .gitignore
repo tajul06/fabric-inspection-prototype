@@ -60,6 +60,7 @@ Thumbs.db
 processed/
 uploads/
 data/
+docs/
 cache/
 tests/temp/
 tests/baseline_results.json
