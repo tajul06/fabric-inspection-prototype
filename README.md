@@ -149,6 +149,8 @@ docker compose up --build
 
 Open `http://127.0.0.1:5000`. Inspection outputs and the SQLite database persist across restarts via `./processed` and `./data`.
 
+> **Model Weights:** `.onnx` models and `.npz` memory banks are gitignored. On a fresh clone, place your ONNX weights in `models/onnx/` and `.npz` banks in `models/banks/` (or generate them via `scripts/export_anomalib_wrn50_backbone.py` and `scripts/extract_ckpt_banks.py`). Set `FLASK_SECRET_KEY` and `ADMIN_PIN` in production.
+
 To run on a custom port (e.g., Hugging Face Spaces on port `7860`):
 
 ```bash
@@ -191,7 +193,7 @@ build_cuda.bat  # -> dist/main.exe (CUDA)
 
 ## API Endpoints
 
-- **Views:** `GET /` (unified ISA-101 HMI), `GET/POST /inspection`, `GET /result_file/<filename>`
+- **Views & Health:** `GET /` (unified ISA-101 HMI), `GET /health` (`{"status": "ok"}`), `GET/POST /inspection`, `GET /result_file/<filename>`
 - **Inspection & Camera:** `POST /api/inspect`, `POST /api/inspect_latest`, `POST /api/camera/start`, `POST /api/camera/stop`, `GET /api/camera/feed`, `GET /api/camera/status`, `POST /blend_api`, `POST /local_score_api`, `POST /pipeline_preview_api`
 - **Profiles, Admin & History:** `GET/POST /api/profiles`, `DELETE /api/profiles/<id>`, `POST /api/admin/unlock`, `POST /api/support/add`, `GET /api/history`, `GET /api/export_csv`
 

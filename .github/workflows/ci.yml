@@ -25,7 +25,7 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt pytest
 
       - name: Run pytest
         run: pytest

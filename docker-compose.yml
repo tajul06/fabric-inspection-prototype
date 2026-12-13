@@ -6,6 +6,9 @@ services:
     environment:
       - PORT=5000
       - DATA_DIR=/app/data
+      # Override these in production (or via an .env file):
+      # - FLASK_SECRET_KEY=change-me
+      # - ADMIN_PIN=1234
     volumes:
       - ./processed:/app/processed
       - ./data:/app/data

@@ -79,6 +79,11 @@ def get_model_manager() -> MLModelManagerAdapter:
         return manager
 
 
+@main_bp.route("/health", methods=["GET"])
+def health():
+    return jsonify({"status": "ok"}), 200
+
+
 @main_bp.route("/results/<path:filename>")
 def result_file(filename: str):
     return send_from_directory(current_app.config["PROCESSED_FOLDER"], filename)

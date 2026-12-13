@@ -102,4 +102,5 @@ desktop.ini
 .coverage
 htmlcov/
 .env
-.env.local
+.env.*
+!.env.example

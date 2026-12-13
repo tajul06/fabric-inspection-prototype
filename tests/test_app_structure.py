@@ -60,6 +60,12 @@ class TestAppStructure:
 class TestRoutes:
     """Test Flask routes without ML inference"""
 
+    def test_health_endpoint(self, client):
+        """Test lightweight health check endpoint."""
+        response = client.get("/health")
+        assert response.status_code == 200
+        assert response.get_json() == {"status": "ok"}
+
     def test_inspection_page_loads(self, client):
         """Test that inspection page loads without errors"""
         response = client.get("/")
